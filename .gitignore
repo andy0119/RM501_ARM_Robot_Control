@@ -1,0 +1,8 @@
+__pycache__/
+# 學長編譯的 FPGA 檔，不公開
+bitfiles/*.lvbitx
+# 各台電腦自己的資料
+models/
+calib/
+photos/
+crio_ip.txt

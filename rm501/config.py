@@ -1,0 +1,79 @@
+"""所有可調參數。長度 m，角度 deg。"""
+import os
+
+_HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+IP = "169.254.125.17"                 # cRIO 位址 (取自原 LabVIEW 專案)。在「連線」視窗改過的話以 crio_ip.txt 為準
+IP_FILE = os.path.join(_HERE, "crio_ip.txt")
+try:
+    with open(IP_FILE, encoding="utf-8") as _f:
+        IP = _f.read().strip() or IP
+except OSError:
+    pass
+RESOURCE = "rio://%s/RIO0" % IP       # 連不上時到 NI MAX 確認名稱
+
+
+def set_ip(ip):
+    """改 cRIO 位址並記住。看門狗是另一個程序，所以要存成檔案它才讀得到。"""
+    global IP, RESOURCE
+    IP = ip.strip()
+    RESOURCE = "rio://%s/RIO0" % IP
+    with open(IP_FILE, "w", encoding="utf-8") as f:
+        f.write(IP)
+
+
+ARM_BITFILE = os.path.join(_HERE, "bitfiles", "arm.lvbitx")
+XY_BITFILE = os.path.join(_HERE, "bitfiles", "xy.lvbitx")
+
+# --- 幾何 ---
+H, A2, A3, D5 = 0.165, 0.220, 0.160, 0.206   # 桌面到肩、上臂、前臂、腕到指尖
+
+# 角度的算法 (和原廠相同)：全部 0 度 = 上臂、前臂、夾爪全部打直朝上。
+# A4 是夾爪相對前臂的角度：0 = 打直，-90 = 往前彎 90 度
+# 原點 = 歸零時手臂實際擺的姿勢，HOME 也會回到這裡。
+# 實驗室用的原點 (學長論文圖 4.17)：上臂和前臂直立、夾爪水平朝前。原廠 Home (前臂水平、夾爪朝下) 則是 [0, 0, -90, -90, 0]
+HOME_POSE = [0.0, 0.0, 0.0, -90.0, 0.0]
+HOME_TEXT = "上臂和前臂都直立，夾爪水平朝前"
+
+# --- 角度範圍：原廠規格 (共 300 / 130 / 90 / 180 / 360 度) ---
+# 原廠只給總角度。往兩邊各幾度參考 diegopenilla/RM501_Pi 在真的 RM-501 上的設定，
+# 編碼器刻度也和它一致 (A1~A3 160 counts/度)。你這台的 A1 正前方由歸零標記決定，請低速確認
+QMIN = [-150.0, -120.0, -90.5, -90.5, -180.0]
+QMAX = [150.0, 10.0, 0.5, 90.5, 180.0]
+
+# --- 控制 ---
+PERIOD = 0.02                         # 控制週期 (秒)
+VMAX = [10.0] * 5                     # 最高速度 deg/s (再乘上速度比例)
+AMAX = [20.0] * 5                     # 加速度 deg/s^2
+LIN_VMAX, LIN_AMAX = 0.05, 0.10         # 走直線時指尖最高速度 m/s、加速度 m/s^2。關節來不及時會自動放慢
+KP = [1.8] * 5                        # 原程式的值
+KI = [0.0] * 5                        # 有重力誤差時再慢慢加，例如 1.0
+PWM_MAX = [400.0] * 5                 # 1000 = 100% 輸出
+FOLLOW_ERR = [5.0] * 5                # 追隨誤差超過就停 (deg)
+ARRIVE_TOL = [2.0] * 5                # 到位容許誤差 (deg)
+MAX_GAP = 0.2                         # 控制迴圈中斷超過這個時間就停 (秒)
+
+# 感測訊號碰到時 FPGA 會斷電。True = 略過該軸感測訊號 (原程式的 remove)
+IGNORE_SENSOR = [False] * 5
+
+# --- 底板 XY (單位 counts) ---
+XY_KP = 0.01                          # 前人註明：不能太大，否則零件會壞掉
+XY_SPEED = 500.0                      # counts/s
+XY_FOLLOW_ERR = 1000.0                # counts
+XY_COUNTS_PER_MM = [None, None]       # 量過再填，例如走 10 mm 差 20000 counts 就填 2000。目前只用在 3D 畫面
+XY_TOL = 100.0                        # 到位容許誤差 counts
+XY_LIMIT = [2000, 2000]               # 離歸零點最遠 +- counts，量過行程再改
+XY_REVERSE = [False, False]           # 方向相反時改 True
+
+# --- 夾爪 (電動馬達，不會自己停) ---
+GRIP_REVERSE = False                  # GRIP TRUE 應該是夾緊。實測相反時改 True
+GRIP_SEC = 1.0                        # 每次通電幾秒後自動斷電，避免馬達過熱
+GRIP_HOLD = False                     # 斷電後夾不住東西才改 True：GRIP TRUE 會一直通電，直到 FALSE 或 OFF
+
+# --- 相機 (位置都是估計值，請量過再改，目前只影響 3D 圖和模擬畫面) ---
+# lens = 鏡頭焦距 mm，near = 最近能對焦的距離 mm，um = 一個像素的大小
+CAMERAS = {
+    # 手臂上：forward = 鏡頭前端在手腕轉軸前方多遠，up = 在夾爪上方多高 (m)。朝夾爪的方向看
+    "hand": dict(name="手臂上", forward=0.12, up=0.055, lens=25.0, near=300.0, pixels=(1440, 1080), um=3.45),
+    # 外面：鏡頭前端的 X, Y, 離桌面高度 (m)，朝正下方。數字來自學長的 MATLAB 程式
+    "out": dict(name="外面", pos=(0.466, 0.005, 0.666), lens=25.0, near=300.0, pixels=(658, 492), um=5.6),
+}

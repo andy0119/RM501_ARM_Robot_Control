@@ -1,0 +1,280 @@
+"""python tests/test_all.py   全部在模擬環境執行"""
+import io, os, sys, threading, time
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from rm501 import config as C, watchdog
+from rm501.kinematics import Unreachable, fk, ik
+from rm501.robot import Robot, RobotError
+from rm501.sim import SimSession
+
+C.VMAX, C.AMAX = [18.0] * 5, [80.0] * 5     # 加快測試
+bad = 0
+
+
+def ok(n, c, x=""):
+    global bad
+    bad += not c
+    print("PASS" if c else "FAIL", n, x)
+
+
+def err(n, f, kind=RobotError, has=""):
+    try:
+        f()
+    except kind as e:
+        ok(n, has in str(e), str(e)[:60])
+    else:
+        ok(n, False, "沒有擋下來")
+
+
+def new(**k):
+    s = SimSession(**k)
+    r = Robot(session=s)
+    r.override = 1.0
+    return s, r
+
+
+def out(s):
+    R = s.registers
+    return [R["pwm%d" % i].read() if R["emergency button%d" % i].read() else 0 for i in range(1, 6)]
+
+
+for q in ([-5.85, -68.17, -40.11, -57.71, 0], [0, -55.56, -65.84, -58.58, 0]):
+    ok("原程式夾取點落在桌面 ", abs(fk(q)[2]) < .004)
+err("超出範圍", lambda: ik(.7, 0, 0), Unreachable)
+s, r = new(counts=(1600, -3200, -1600, 900, 300))
+err("未啟用不能動", lambda: r.move_joints([0] * 5))
+a = list(r.fb); r.enable(); time.sleep(.4)
+ok("啟用瞬間不動", max(abs(x - y) for x, y in zip(a, r.fb)) < .1)
+err("啟用中不能歸零", r.zero)
+r.disable(); r.zero(); ok("歸零後是原點姿勢", max(abs(a - b) for a, b in zip(r.fb, C.HOME_POSE)) < .1); r.enable()
+r.move_xyz(.32, -.05, .10); ok("移到座標", max(abs(x - y) for x, y in zip(r.xyz, (.32, -.05, .10))) < .004, r.xyz[:3])
+r.move_joints([10, -40, -50, -30, 15]); ok("五軸同動", max(abs(x - y) for x, y in zip(r.fb, [10, -40, -50, -30, 15])) < .5)
+err("角度極限", lambda: r.move_joints([200, 0, 0, 0, 0]), Unreachable)
+err("無效數字", lambda: r.move_joints([float("nan"), 0, 0, 0, 0]), ValueError)
+r.start_joints([-60, -40, -50, -30, 15]); time.sleep(.5); r.stop(); time.sleep(.6); p = r.fb[0]; time.sleep(.3)
+ok("減速停住", abs(r.fb[0] - p) < .1 and -59 < p < 9, round(p, 1))
+r.start_joints([0] * 5); time.sleep(.3); r.disable(); ok("斷電", not any(out(s)) and not s.registers["emergency button1"].read())
+r.close()
+for i in range(5):
+    s, r = new(); r.enable(); s.stuck[i] = True
+    t = [0.0] * 5; t[i] = 25 if i == 3 else -25
+    err("第 %d 馬達卡住" % (i + 1), lambda: r.move_joints(t), has="跟不上"); ok("  已斷電", not any(out(s))); r.close()
+    s, r = new(); r.enable(); s.sign[i] = -1
+    err("第 %d 馬達反接" % (i + 1), lambda: r.move_joints(t), has="跟不上"); ok("  已斷電", not any(out(s))); r.close()
+s, r = new(); r.enable(); s.registers["Mod2/Encoder Index "].write(True)
+err("感測器觸發", lambda: r.move_joints([0, -25, 0, 0, 0]), has="第 2 軸")
+s.registers["Mod2/Encoder Index "].write(False); r.enable(); r.move_joints([0, -5, 0, 0, 0]); ok("故障後可恢復", True); r.close()
+s, r = new(); r.enable(); r.start_joints([-30, 0, 0, 0, 0]); time.sleep(.2)
+e = r.hw.enc[0]; old = e.read
+def boom(): raise IOError("cable")
+e.read = boom; time.sleep(.3); ok("讀取失敗 -> 故障並斷電", "通訊中斷" in (r.fault or "") and not r.enabled and not s.registers["emergency button1"].read()); e.read = old; r.close()
+s, r = new(); r.enable(); r.start_joints([-30, 0, 0, 0, 0]); time.sleep(.2)
+f = r.hw.enc[0].read
+def slow(): r.hw.enc[0].read = f; time.sleep(.5); return f()
+r.hw.enc[0].read = slow; time.sleep(1); ok("迴圈卡頓 -> 故障並斷電", r.fault is not None and not any(out(s)), r.fault); r.close()
+from rm501 import path as P
+import tempfile
+s, r = new(); r.enable(); r.override = .03; r.start_joints([0, -20, 0, -90, 0]); time.sleep(1.5); v0 = r.fb[1]; time.sleep(1); ok("速度 3%", .4 < v0 - r.fb[1] < .7, round(v0 - r.fb[1], 2))
+r.override = 1.0; r.wait(); ok("移動中改 100%", abs(r.fb[1] + 20) < .5)
+r.jog(1, -1); time.sleep(.6); r.stop(); time.sleep(.5); a = r.fb[1]; time.sleep(.2); ok("放開後命令停在原地", abs(r.command()[1] - a) < 1, round(r.command()[1], 1)); ok("按住微動、放開停住", -60 < a < -21 and abs(a - r.fb[1]) < .1, round(a, 1))
+r.move_joints([0, -45, -60, -50, 0]); r.jog(1, -1); r.wait(); ok("微動不會撞桌面", fk(r.fb)[2] > -.012, [round(r.fb[1], 1), round(fk(r.fb)[2], 3)]); r.close()
+x, y, z, p = fk([0, 0, 0, -90, 0]); ok("論文原點：夾爪水平朝前，指尖在前方 206 mm (論文圖 4.17)", abs(x - .206) < 1e-9 and abs(y) < 1e-9 and abs(z - C.H - .38) < 1e-9 and abs(p) < 1e-9)
+from rm501.view3d import joints, plan_frames
+import random
+random.seed(2)
+ok("3D 模型指尖與運動學一致", all(max(abs(a - b) for a, b in zip(joints(q)[3], fk(q))) < 1e-9 for q in [[random.uniform(a, b) for a, b in zip(C.QMIN, C.QMAX)] for _ in range(500)]))
+S1, S2 = "PTP A1 0, A2 -30, A3 -60, A4 -60, A5 0\n", "PTP A1 10, A2 -45, A3 -55, A4 -70, A5 5\n"
+Q2 = [10, -45, -55, -70, 5]
+near = lambda a, b, t: max(abs(x - y) for x, y in zip(a, b)) < t
+Z = [0.0] * 5
+s, r = new(); r.enable(); seen = []; ev = threading.Event()
+r.start_joints(Q2); mx = 0
+while r.core.moving:
+    with r._lock: f = [(a - h) / (b - h) for a, b, h in zip(r.core.ref, Q2, C.HOME_POSE)]
+    mx = max(mx, max(f) - min(f)); time.sleep(.02)
+ok("5 軸同時到位", mx < .03, round(mx, 3))
+P.run(r, S1 + "; 註解\nGRIP TRUE\nWAIT 0.2\n" + S2 + "GRIP OFF", ev, lambda i, n: seen.append(i))
+ok("程式執行，行號正確", seen == [1, 3, 4, 5, 6] and near(r.fb, Q2, .5))
+P.run(r, "PTP X 320, Y -50, Z 100, P -75, A5 0", ev)
+
+
+def track(text, a, b, speed=1.0, at=None):
+    """執行時記錄指尖離直線多遠。"""
+    far, done, r.override, e = [0.0], [], speed, threading.Event()
+    def go():
+        try: P.run(r, P.ptp_text(r.command()) + "\n" + text, e)
+        except Exception as x: done.append(str(x))
+        else: done.append("")
+    h = threading.Thread(target=go); h.start(); t0 = time.time()
+    while h.is_alive():
+        p = fk(r.fb); L = sum((y - x) ** 2 for x, y in zip(a, b)); f = sum((p[i] - a[i]) * (b[i] - a[i]) for i in range(3)) / L
+        far.append(sum((p[i] - a[i] - f * (b[i] - a[i])) ** 2 for i in range(3)) ** .5)
+        if at and time.time() - t0 > at: e.set(); r.stop(); at = None
+        time.sleep(.02)
+    r.override = 1.0
+    return max(far) * 1000, done[0]
+
+
+a, b, c = (.32, -.05, .1), (.32, .05, .1), (.32, .05, .03)
+d, m = track("LIN Y 50", a, b); ok("LIN 水平直線，偏差 < 3 mm", d < 3 and m == "" and near(r.xyz, b, .003), "%.1f mm" % d)
+d, m = track("LIN Z 30", b, c); ok("LIN 垂直往下，偏差 < 3 mm", d < 3 and m == "" and near(r.xyz, c, .003), "%.1f mm" % d)
+d, m = track("LIN Z 100", c, b, at=1.2); time.sleep(.6); p0 = r.fb; time.sleep(.5); ok("LIN 中止：停在線上、馬達仍出力", d < 3 and "中止" in m and r.enabled and near(p0, r.fb, .4) and .035 < r.xyz[2] < .09, (round(r.xyz[2], 3), m))
+P.run(r, "PTP X 320, Y -50, Z 100, P -75, A5 0", ev); t0 = time.time(); track("LIN Y 0, V 25", a, b, .5); ok("LIN 速度倍率 (12.5 mm/s)", 3.5 < time.time() - t0 < 6, round(time.time() - t0, 1))
+r.move_line(.32, 0, .08); ok("move_line", near(r.xyz, (.32, 0, .08), .003))
+P.run(r, P.ptp_text(r.command()) + "\nLIN A5 20", ev); ok("LIN 只轉 A5，指尖不動", near(r.xyz, (.32, 0, .08), .003) and abs(r.fb[4] - 20) < .5)
+P.run(r, "HOME", ev); ok("HOME 回原點", near(r.fb, C.HOME_POSE, .5))
+s.stuck[1] = True; err("LIN 途中卡住會停", lambda: P.run(r, "HOME\nPTP X 320, Y 0, Z 100\nLIN Z 50", ev), Exception, "跟不上"); r.close()
+s, r = new(); r.enable(); P.run(r, "PTP X 320, Y -50, Z 100, P -75, A5 0", ev); s.stuck[0] = True
+err("LIN 本身卡住會停", lambda: P.run(r, P.ptp_text(r.command()) + "\nLIN Y 50", ev), Exception, "第 1 軸"); ok("  已斷電", not any(out(s))); r.close()
+s, r = new(); r.enable(); r.move_joints(Q2); ev = threading.Event()
+threading.Timer(.4, ev.set).start(); threading.Timer(.41, r.stop).start()
+err("程式中止 (移動中)", lambda: P.run(r, S1, ev), Exception, "中止"); time.sleep(.5); ok("  馬達仍出力、已停住", r.enabled and not r.core.moving)
+ev = threading.Event(); threading.Timer(.3, ev.set).start(); err("程式中止 (等待中)", lambda: P.run(r, "WAIT 5", ev), P.PathError, "中止")
+ev = threading.Event(); threading.Timer(.4, r.disable).start(); err("程式中斷電", lambda: P.run(r, S1 + S2 + S1, ev), Exception, "中止")
+err("未啟用", lambda: P.run(r, S1, threading.Event()), P.PathError, "啟用"); r.close()
+ok("沒寫到的軸不動", near(P.check("HOME\nPTP A2 -40, A5 3\nPTP A1 -20", Z)[2]["q"], [-20, -40, 0, -90, 3], 1e-9))
+ok("大小寫、全形、沒空格都可以", near(P.check("home\nptp x320 ，Y＝20、z 100 ；說明", Z)[1]["q"], ik(.32, .02, .1), 1e-9))
+for t, h in (("PTP A15", "看不懂"), ("PTP A1 5 X 10", "A1~A4"), ("LIN X 1O", "看不懂"), ("PTP A1 1, A1 2", "兩次"), ("PTP", "後面要有"), ("MOVE X 1", "看不懂"), ("WAIT -1", "等待"),
+             ("GRIP C", "夾爪"), ("PTP A1 1, V 0", "V"), ("PTP A1 50, A2 60", "極限"), ("LIN X 650, Y 0, Z 100", "PTP"), ("TABLE X 9999", "底板"), ("LIN A1 5", "PTP"), ("LIN Z 50, V 80", "mm/s"),
+             ("BASE X 500", "TABLE"), ("BASE = {B 5}", "Z 軸"), ("TOOL = {X 5}", "長度"), ("PTP P9", "還沒有設定"), ("PTP A1 1/0", "除以 0"), ("ENDFOR", "對應"), ("FOR I = 1 TO 3", "ENDFOR"),
+             ("WAIT 2**99", "看不懂"), ("WAIT __import__('os')", "看不懂"), ("WAIT (1).real", "看不懂"), ("FOO()", "找不到"), ("X1 = 3", "保留字"), ("LOOP", "ENDLOOP"), ("PTP X 320, RZ 5", "RZ"), ("LIN RY 95, P 3", "兩次"), ("HOME CONT 500", "CONT")):
+    err("擋下 " + t, lambda: P.check("HOME\n" + t, Z), P.PathError, "第 2 行"); err("  說明清楚", lambda: P.check("HOME\n" + t, Z), P.PathError, h)
+for t in ("PTP A1 5", "LIN X 320", "PTP X 320, Y 0, Z 100", "PTP_REL A1 5"): err("第一個移動不完整: " + t, lambda: P.check(t, Z), P.PathError, "HOME")
+L = lambda t: [(c["line"], c["type"]) for c in P.check(t, Z)]
+E = lambda t: P.check(t, Z)[-1]["end"]
+ok("FOR + IF + 算式", [c["sec"] for c in P.check("HOME\nN = 2\nFOR I = 1 TO 3\nIF I == N THEN\nWAIT 9\nELSE\nWAIT I*2+1\nENDIF\nENDFOR", Z)[1:]] == [3, 9, 7])
+ok("FOR STEP 負數、巢狀", [c["sec"] for c in P.check("HOME\nFOR I=3 TO 1 STEP -2\nFOR J=1 TO 2\nWAIT I*10+J\nENDFOR\nENDFOR", Z)[1:]] == [31, 32, 11, 12])
+ok("WHILE", len(L("HOME\nN=3\nWHILE N > 0 AND NOT N == 1\nWAIT N\nN = N - 1\nENDWHILE")) == 3)
+err("停不下來的迴圈", lambda: P.check("HOME\nWHILE 1\nN = 1\nENDWHILE", Z), P.PathError, "迴圈停不下來")
+err("自己呼叫自己", lambda: P.check("HOME\nR()\nDEF R()\nR()\nEND", Z), P.PathError, "太多層")
+ok("副程式、整個寫在 DEF 裡", L("DEF MAIN()\nHOME\nPK()\nPK()\nEND\nDEF PK()\nGRIP TRUE\nEND") == [(2, "move"), (7, "grip"), (7, "grip")])
+ok("點位和改寫", near(E("HOME\nP1 = {X 320, Y 0, Z 100, P -80}\nPTP P1\nLIN P1, Z 60"), ik(.32, 0, .06, -80), 1e-6))
+ok("PTP_REL / LIN_REL", near(E("HOME\nPTP X 320, Y 0, Z 100, P -80\nLIN_REL Z -40, Y 10\nPTP_REL A5 5"), ik(.32, .01, .06, -80, 5), 1e-6))
+ok("BASE 平移加旋轉", near(fk(E("HOME\nBASE = {X 300, Y 0, Z 20, A -90}\nPTP X 40, Y 10, Z 80"))[:3], (.31, -.04, .1), 1e-9))
+ok("BASE = 0 取消", near(E("HOME\nBASE = {X 300}\nBASE = 0\nPTP X 320, Y 0, Z 100"), ik(.32, 0, .1), 1e-9))
+q = E("HOME\nTOOL = {Z 30}\nPTP X 320, Y 0, Z 100"); ok("TOOL：工具尖端到位，指尖少 30 mm", near(fk(q, .03)[:3], (.32, 0, .1), 1e-9) and abs(sum((a - b) ** 2 for a, b in zip(fk(q), (.32, 0, .1))) - .0009 - (fk(q)[3] ** 2 if 0 else 0)) < 1e-6)
+err("TOOL 變長會碰桌面", lambda: P.check("HOME\nTOOL = {Z 100}\nPTP A1 0, A2 -55.56, A3 -65.84, A4 -58.58, A5 0", Z), P.PathError, "桌面")
+b, t = P.frame_at("HOME\nBASE = {X 300, A 20}\nTOOL = {Z 10}\nWAIT 1", 4, Z); ok("在 BASE/TOOL 裡記錄位置再走回來", near(E("HOME\nBASE = {X 300, A 20}\nTOOL = {Z 10}\n" + P.tip_text(Q2, b, t).replace("LIN", "PTP")), Q2, .1))
+from rm501.track import Track
+from rm501.core import Core, deg_to_counts
+SQ = "HOME\nPTP X 320, Y -40, Z 100, P -80\nLIN Y 40%s\nLIN X 350%s\nLIN Y -40%s\nLIN X 320"
+ok("CONT 會把幾段接成一條", [sum("track" in c for c in P.check(SQ % ((k,) * 3), Z)) for k in ("", " CONT")] == [4, 1])
+tr = [c["track"] for c in P.check(SQ % ((" CONT 15",) * 3), Z) if "track" in c][0]; c = Core(); c.ref = list(tr.qs[0]); c.line = tr; c.moving = True; pv, mv, ma, slow, near_c = [0] * 5, 0, 0, 9, 9
+while c.moving:
+    c.step(deg_to_counts(c.ref), tr.qs[-1], True, 1.0, .02); mv = max(mv, max(abs(a) / b for a, b in zip(c.vel, C.VMAX))); ma = max(ma, max(abs(a - b) / .02 / d for a, b, d in zip(c.vel, pv, C.AMAX))); pv = list(c.vel)
+    near_c = min(near_c, sum((a - b) ** 2 for a, b in zip(fk(c.ref), (.32, .04, .1))) ** .5); slow = min(slow, tr.v) if .1 < tr.u / tr.T < .9 else slow
+ok("CONT 轉角不停、不超速、只切掉幾 mm", mv < 1.02 and ma < 2.6 and slow > .05 and .001 < near_c < .0075, (round(mv, 2), round(ma, 2), round(slow, 2), round(near_c * 1000, 1)))
+s, r = new(); r.enable(); seen = []; P.run(r, SQ % ((" CONT",) * 3), threading.Event(), lambda i, n: seen.append(i) if seen[-1:] != [i] else None)
+ok("CONT 實際執行，行號跟著走", seen == [1, 2, 3, 4, 5, 6] and near(r.xyz, (.32, -.04, .1), .003), seen); r.close()
+err("途中會撞桌面 PTP", lambda: P.check("HOME\nPTP A2 -60, A3 -80, A4 50\nPTP A2 -70, A3 -60, A4 -50", Z), P.PathError, "桌面")
+err("途中會撞桌面 LIN", lambda: P.check("HOME\nPTP X 320, Y 0, Z 50\nLIN Z -40", Z), P.PathError, "第 3 行")
+err("空程式", lambda: P.check("\n; 只有註解", Z), P.PathError)
+fn = os.path.join(tempfile.mkdtemp(), "路徑.txt"); P.save(fn, S1 + S2); ok("存檔讀檔", P.load(fn) == S1 + S2)
+import json
+open(fn, "w").write(json.dumps({"steps": [dict(type="move", q=[10, -45, -55, -70, 5], speed=.5), dict(type="xy", xy=[5, -6]), dict(type="grip", on=True, dir=True), dict(type="wait", sec=1.5)]}))
+ok("舊版 json 轉成文字", P.load(fn).split("\n")[:4] == ["PTP A1 10, A2 -45, A3 -55, A4 -70, A5 5, V 50", "TABLE X 5, Y -6", "GRIP TRUE", "WAIT 1.5"])
+open(fn, "w").write("{bad"); err("壞掉的檔案", lambda: P.load(fn), P.PathError)
+ok("記錄的位置可以再走回來", P.ptp_text([-10, -50, -60, -70, 0]) == "PTP A1 -10, A2 -50, A3 -60, A4 -70, A5 0" and near(P.check(P.ptp_text(Q2) + "\n" + P.tip_text(Q2), Z)[1]["q"], Q2, .1))
+C.GRIP_SEC = .4; s, r = new(); G = lambda: (s.registers["Mod6/Motor"].read(), s.registers["開關"].read())
+err("夾爪：未啟用不能動", lambda: r.gripper(True), RobotError, "開啟馬達"); r.enable()
+r.gripper(True, wait=False); time.sleep(.1); a = G(); time.sleep(.5); ok("GRIP TRUE：通電、方向 TRUE、時間到斷電", a == (True, True) and not G()[0] and r.grip is True, a)
+r.gripper(False, wait=False); time.sleep(.1); ok("GRIP FALSE：方向 FALSE", G() == (True, False)); r.disable(); ok("  停止時夾爪立刻斷電", not G()[0]); r.enable()
+C.GRIP_REVERSE = True; r.gripper(True, wait=False); ok("GRIP_REVERSE 方向相反", G() == (True, False)); C.GRIP_REVERSE = False
+C.GRIP_HOLD = True; P.run(r, "HOME\nGRIP TRUE\nWAIT .3", threading.Event()); ok("GRIP_HOLD 夾緊後保持通電", G() == (True, True)); P.run(r, "HOME\nGRIP OFF", threading.Event()); ok("  GRIP OFF 斷電", not G()[0]); C.GRIP_HOLD = False
+ok("GRIP 各種寫法", [P.statement(P.clean(t))["close"] for t in ("GRIP TRUE", "grip = false", "GRIP OFF", "GRIP B")] == [True, False, None, True]); r.close()
+ok("原廠範圍與原點", near(E("HOME\nPTP A1 140\nPTP A1 -140, A5 -180\nHOME"), C.HOME_POSE, 1e-9) and C.HOME_POSE == [0, 0, 0, -90, 0] and near(fk(C.HOME_POSE), (C.D5, 0, C.H + .38, 0), 1e-9) and [round(b - a) for a, b in zip(C.QMIN, C.QMAX)][:3] == [300, 130, 91])
+err("  超出會擋", lambda: P.check("HOME\nPTP A1 -160", Z), P.PathError, "極限"); err("  桌面檢查仍有效", lambda: P.check("HOME\nPTP A2 -115", Z), P.PathError, "桌面")
+err("手臂伸直不能走直線", lambda: P.check("PTP A1 0, A2 0, A3 0, A4 0, A5 0\nLIN Z 500", Z), P.PathError, "PTP")
+err("HOME 是伸直的，不能直接走直線", lambda: P.check("HOME\nLIN Z 130", Z), P.PathError, "PTP")
+def web(t, d1, d5):
+    c, s_ = lambda a: cos(radians(a)), lambda a: sin(radians(a)); r_ = .22 * c(t[1]) + .16 * c(t[1] + t[2]) - d5 * s_(sum(t[1:4]))
+    return c(t[0]) * r_, s_(t[0]) * r_, d1 - .22 * s_(t[1]) - .16 * s_(t[1] + t[2]) - d5 * c(sum(t[1:4]))
+from math import cos, radians, sin
+ok("與 IIT 公布的 RM-501 正運動學一致", all(near(web([q[0], -90 - q[1], -q[2], -90 - q[3]], C.H, C.D5), fk(q)[:3], 1e-9) for q in [[random.uniform(-170, 170) for _ in range(5)] for _ in range(500)]))
+from rm501 import camview
+cp, rt, dn, fw = camview.pose("hand", [0, 0, -90, -90, 0], (0, 0)); h = camview.hit("hand", [0, 0, -90, -90, 0], (0, 0))
+ok("手臂相機：夾爪朝下時朝正下方，在夾爪前方", near(fw, (0, 0, -1), 1e-9) and near(cp[:2], (.16 + C.CAMERAS["hand"]["up"], 0), 1e-9) and near(h[0], (cp[0], 0, 0), 1e-9))
+ok("手臂相機：方向互相垂直", all(abs(camview.dot(a, b)) < 1e-9 for q in ([20, -50, -40, -70, 35],) for c in (camview.pose("hand", q, (0, 0)),) for a, b in ((c[1], c[2]), (c[1], c[3]), (c[2], c[3]))))
+h = camview.hit("out", C.HOME_POSE, (0, 0)); ok("外面相機：視野大小", near((abs(h[1][1] - h[2][1]), abs(h[2][0] - h[3][0])), (658 * .0056 / 25 * .666, 492 * .0056 / 25 * .666), 1e-6))
+ok("相機朝上時不會誤判", camview.hit("hand", [0] * 5, (0, 0)) is None and camview.describe("hand", [0] * 5, (0, 0))[1] is False)
+err("LIN 終點太遠", lambda: P.check("HOME\nPTP X 320, Y 0, Z 100\nLIN X 650", Z), P.PathError, "到不了")
+ok("RX RY 和 P A5 一樣", near(E("HOME\nPTP X 320, Y 0, Z 100, RX 10, RY 80"), E("HOME\nPTP X 320, Y 0, Z 100, A5 10, P -80"), 1e-9) and near(E("PTP X 320, Y 0, Z 100, RX 0, RY 80\nLIN_REL RY 5"), ik(.32, 0, .1, -85), 1e-6))
+LP = "HOME\nN = 0\nLOOP\nN = N + 1\nPTP A1 N*2\nWAIT 0.05\nENDLOOP"
+ok("LOOP 檢查時只展開一圈", [c["line"] for c in P.check(LP, Z)] == [1, 5, 6])
+s, r = new(); r.enable(); ev = threading.Event(); seen = []
+def lap(i, n):
+    seen.append((n, i))
+    if n == 4: ev.set(); r.stop()
+err("LOOP 一直重複到按中止", lambda: P.run(r, LP, ev, lap), Exception, "中止"); ok("  變數每圈都會變", [x for x in seen if x[1] == 5][:3] == [(1, 5), (2, 5), (3, 5)] and abs(r.core.ref[0] - 6) < 2.1, (seen[-1], round(r.core.ref[0], 1)))
+ev = threading.Event(); n0 = [0]
+def lap2(i, n):
+    n0[0] = n
+    if n == 6: ev.set()
+err("LOOP 固定內容", lambda: P.run(r, "HOME\nLOOP\nWAIT 0.02\nGRIP OFF\nENDLOOP", ev, lap2), P.PathError, "中止"); ok("  有一直跑", n0[0] == 6); r.close()
+for t, h in (("HOME\nLOOP\nWAIT 1\nENDLOOP\nHOME", "不會執行到"), ("HOME\nFOR I = 1 TO 2\nLOOP\nWAIT 1\nENDLOOP\nENDFOR", "最外層"), ("HOME\nLOOP\nN = 1\nENDLOOP", "沒有任何動作"), ("HOME\nSUB()\nDEF SUB()\nLOOP\nWAIT 1\nENDLOOP\nEND", "主程式"),
+             ("HOME\nLOOP\nPTP_REL A1 100\nENDLOOP", "極限")): err("LOOP 擋下: " + h, lambda: P.check(t, Z), P.PathError, h)
+ok("LOOP 寫在主程式 DEF 裡也可以", len(P.check("DEF M()\nHOME\nLOOP\nWAIT 1\nENDLOOP\nEND", Z)) == 2)
+from rm501.xy import XY
+C.XY_SPEED = 3000.0
+XYS = lambda a, b: "TABLE X %d, Y %d\n" % (a, b)
+s = SimSession(xy=True); r = Robot(session=s); r.override = r.xy.override = 1.0; r.enable(); ev = threading.Event()
+err("底板未歸零", lambda: P.run(r, XYS(100, 100), ev), P.PathError, "歸零"); r.xy.zero()
+P.run(r, S1 + XYS(1500, -800) + S2 + XYS(0, 0) + 'TABLE X 300\nTABLE Y 1200', ev); ok("手臂＋底板同一條路徑", max(abs(a - b) for a, b in zip(r.xy.pos(), (300, 1200))) < 10 and abs(r.fb[0] - 10) < .5, r.xy.pos())
+err("底板超出極限", lambda: r.xy.move([9999, 0]), ValueError); err("底板無效數字", lambda: r.xy.move([float("nan"), 0]), ValueError)
+ev = threading.Event(); threading.Timer(.2, ev.set).start(); err("底板中止", lambda: r.xy.move([-1900, 0], ev), RuntimeError, "中止"); p0 = r.xy.pos(); time.sleep(.3); ok("  停在原地並維持出力", abs(r.xy.pos()[0] - p0[0]) < 200 and s.registers["gains"].read()["proportional gain"] > 0)
+for i in (0, 1):
+    for a, n in ((s.xstuck, "卡住"), (s.xsign, "反接")):
+        r.xy.zero(); old = a[i]; a[i] = True if n == "卡住" else -1; t = [0, 0]; t[i] = 1800
+        err("底板%s%s" % ("XY"[i], n), lambda: r.xy.move(t), RuntimeError, "底板"); ok("  輸出 0 V", s.registers["gains"].read()["proportional gain"] == 0 == s.registers["gains 2"].read()["proportional gain"]); a[i] = old
+r.close()
+s, r = new(); r.enable(); err("未合併時不能同一條路徑", lambda: P.run(r, S1 + XYS(0, 0), threading.Event()), P.PathError, "合併"); r.close()
+rd, wr = os.pipe(); s = SimSession()
+for i in range(1, 6): s.registers["emergency button%d" % i].write(True); s.registers["pwm%d" % i].write(200)
+th = threading.Thread(target=watchdog.guard, args=(s, os.fdopen(rd, "rb", 0)), daemon=True); th.start()
+for _ in range(20): os.write(wr, b"."); time.sleep(.03)
+ok("看門狗：正常時不介入", all(out(s))); time.sleep(.45); ok("看門狗：主程式卡住 -> 斷電", not any(out(s)))
+for i in range(1, 6): s.registers["emergency button%d" % i].write(True); s.registers["pwm%d" % i].write(200)
+os.close(wr); time.sleep(.2); ok("看門狗：主程式消失 -> 斷電", not any(out(s)))
+# --- XYZ 自動找夾爪角度：到得了的位置都要算得出來 ---
+from rm501.kinematics import nearest, reach
+for t in ((.32, 0, .545), (.206, .1, .545), (.2, 0, .1), (.5, 0, .2), (.45, 0, .4)):
+    ok("XYZ %s" % (t,), max(abs(a - b) for a, b in zip(fk(ik(*t)), t)) < 1e-6)
+ok("可填範圍", reach(.206, 0, .545, 0)[0] <= 210 and reach(.206, 0, .545, 1)[1] >= 100, [reach(.206, 0, .545, i) for i in range(3)])
+ok("最近到得了的點", ik(*nearest(.9, .3, .1)) and True)
+import random
+from rm501.kinematics import check_clearance, route
+random.seed(9); q, fail = list(C.HOME_POSE), 0
+for _ in range(400):                        # 隨便填 X Y Z，到不了就改去最近的點，都要走得到
+    t = [random.uniform(-.7, .7), random.uniform(-.7, .7), random.uniform(0, .8)]
+    try: g = ik(*t, near=fk(q)[3])
+    except Unreachable: g = ik(*nearest(*t), near=fk(q)[3])
+    try:
+        w = route(q, g)
+        for a, b in zip([q] + w, w): check_clearance(a, b)
+        q = g
+    except Unreachable: fail += 1
+ok("隨便填 400 組 XYZ 都走得到", fail == 0, fail)
+# --- 匯入 3D 模型、鏡頭校正 ---
+import struct, tempfile
+from rm501 import scene
+scene.FOLDER = tempfile.mkdtemp(); d = tempfile.mkdtemp()
+V = [(x, y, z) for z in (0, 10) for x, y in ((0, 0), (20, 0), (20, 30), (0, 30))]
+T = [(q[0], q[i], q[i + 1]) for q in ((0, 3, 2, 1), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)) for i in (1, 2)]
+with open(os.path.join(d, "b.stl"), "wb") as f:
+    f.write(b"solid".ljust(80) + struct.pack("<I", 12) + b"".join(struct.pack("<12fH", 0, 0, 0, *V[a], *V[b], *V[c], 0) for a, b, c in T))
+with open(os.path.join(d, "b.obj"), "w") as f:
+    f.write("".join("v %d %d %d\n" % v for v in V) + "".join("f %d %d %d\n" % tuple(i + 1 for i in t) for t in T))
+for n in ("b.stl", "b.obj"):
+    p = scene.add(os.path.join(d, n)); ok("匯入 " + n, len(p.tris) == 12 and p.size == [20, 30, 10])
+p.pos = [.1, .2, 0]; scene.save(); scene.load(); ok("模型位置記得住", len(scene.parts) == 2 and scene.parts[1].pos == [.1, .2, 0])
+err("STEP 說明怎麼轉", lambda: scene.add("x.step"), ValueError, "STL"); scene.parts.clear()
+try:
+    from rm501 import charuco
+except ImportError:
+    print("略過鏡頭校正測試 (沒有 opencv-python)")
+else:
+    cam = charuco.FakeCamera("out", 1); cal = charuco.Calibrator("out", (cam.w, cam.h))
+    for n in range(16):
+        cam.n, cam.t0 = -1, time.monotonic() - n * 1.2 - .1; cam.step(); v = cal.look(cam.frame)
+        if cal.why_not(v) is None: cal.add(v)
+    cal.solve(); ok("校正焦距誤差 < 0.5%", abs(cal.K[0, 0] / cam.K[0, 0] - 1) < .005 and cal.result["error_px"] < .3, cal.result["error_px"])
+print("\n失敗 %d 項" % bad); sys.exit(bad > 0)

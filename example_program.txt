@@ -1,0 +1,17 @@
+HOME  ; 第一個移動一定要是 HOME 或完整的 PTP
+BASE = {X 300, Y 0, Z 0, A 0}  ; 工件座標系，之後的 X Y Z 從這裡算
+P1 = {X 20, Y -40, Z 100}  ; 點位
+
+PTP P1
+FOR I = 0 TO 2
+  LIN P1, Y -40 + I*40 CONT  ; 走直線，圓滑通過
+  PICK()
+ENDFOR
+BASE = 0
+HOME V 50
+
+DEF PICK()
+  LIN_REL Z -50, V 20  ; 往下 50 mm，速度 20 mm/s
+  GRIP TRUE  ; 夾緊
+  LIN_REL Z 50
+END

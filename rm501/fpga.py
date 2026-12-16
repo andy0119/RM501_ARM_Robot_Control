@@ -1,0 +1,150 @@
+"""手臂 FPGA 的讀寫。真機與模擬共用同一個類別，差別只在 session。"""
+import subprocess
+import sys
+import threading
+import time
+from . import config as C
+
+GRIP_ON, GRIP_DIR = "Mod6/Motor", "開關"
+
+
+def find(regs, name):
+    """原程式有些名稱尾端多了空白，這裡容許。"""
+    for k in regs:
+        if k.strip() == name.strip():
+            return regs[k]
+    raise KeyError("FPGA 檔裡找不到 %r" % name)
+
+
+DRIVER_HELP = (
+    "找不到 NiFpga.dll。請確認電腦已安裝相容的 NI CompactRIO 驅動。"
+    "重裝 Python 套件 nifpga 無法補上 DLL。\n"
+    "本專案的 cRIO-9104 需注意 Windows 版本，請看 README「接真機」。"
+)
+
+
+def _load_nifpga():
+    try:
+        import nifpga
+    except ModuleNotFoundError as exc:
+        if exc.name != "nifpga":
+            raise
+        raise RuntimeError("請先執行 python -m pip install nifpga") from exc
+    return nifpga
+
+
+def check_driver():
+    """只測試本機函式庫，不建立 Session 或載入位元檔。"""
+    import ctypes.util
+
+    _load_nifpga()
+    path = ctypes.util.find_library("NiFpga")
+    if not path:
+        raise RuntimeError(DRIVER_HELP)
+    try:
+        ctypes.CDLL(path)
+    except OSError as exc:
+        raise RuntimeError(f"無法載入 {path}，請檢查驅動位元數及相依檔案。{exc}") from exc
+    return path
+
+
+def open_session(bitfile, run=True):
+    nifpga = _load_nifpga()
+    try:
+        s = nifpga.Session(bitfile, C.RESOURCE, no_run=True)
+    except nifpga.LibraryNotFoundError as exc:
+        raise RuntimeError(DRIVER_HELP) from exc
+    if run:
+        start(s)
+    return s
+
+
+def start(s):
+    """已經在跑就不要重來，編碼器的位置才會保留。"""
+    state = getattr(s.fpga_vi_state, "name", s.fpga_vi_state)
+    if state != "Running":
+        s.run()
+
+
+class ArmFpga:
+    def __init__(self, session, watchdog=False):
+        self.s = session
+        r = session.registers
+        each = lambda n: [find(r, n % i) for i in range(1, 6)]
+        self.enc, self.pwm = each("encoder position %d"), each("pwm%d")
+        self.safe, self.rst = each("emergency button%d"), each("reset %d")
+        self.remove, self.idx = each("remove%d"), each("Mod%d/Encoder Index")
+        self.g_on, self.g_dir = find(r, GRIP_ON), find(r, GRIP_DIR)
+        self.dog = None
+        self.off()
+        for i in range(5):
+            self.remove[i].write(bool(C.IGNORE_SENSOR[i]))
+            self.rst[i].write(False)
+        if watchdog:
+            self.dog = subprocess.Popen([sys.executable, "-m", "rm501.watchdog"],
+                                        stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                        cwd=C._HERE)
+            if self.dog.stdout.readline().strip() != b"ready":
+                raise RuntimeError("看門狗啟動失敗，為了安全不繼續")
+
+    def read(self):
+        return [int(e.read()) for e in self.enc]
+
+    def sensors(self):
+        return [bool(i.read()) for i in self.idx]
+
+    def write(self, pwm):
+        for p, v in zip(self.pwm, pwm):
+            p.write(int(v))
+
+    def feed(self):
+        """告訴看門狗程式還活著。"""
+        if self.dog:
+            if self.dog.poll() is not None:
+                raise RuntimeError("看門狗停止了")
+            self.dog.stdin.write(b".")
+            self.dog.stdin.flush()
+
+    def power(self, on):
+        """安全開關：False 時 FPGA 直接切斷馬達輸出。"""
+        self.write([0] * 5)
+        for b in self.safe:
+            b.write(bool(on))
+
+    def gripper(self, on, direction):
+        self.g_on.write(False)
+        time.sleep(0.02)
+        self.g_dir.write(bool(direction))
+        self.g_on.write(bool(on))
+
+    def off(self):
+        """全部斷電。一個寫入失敗也要繼續關其他軸。"""
+        err = None
+        for reg, v in ([(b, False) for b in self.safe] + [(p, 0) for p in self.pwm]
+                       + [(self.g_on, False)]):
+            try:
+                reg.write(v)
+            except Exception as e:
+                err = e
+        if err:
+            raise err
+
+    def zero(self):
+        for b in self.rst:
+            b.write(True)
+        time.sleep(0.05)
+        for b in self.rst:
+            b.write(False)
+        time.sleep(0.05)
+
+    def close(self):
+        try:
+            self.off()
+        finally:
+            if self.dog:
+                self.dog.stdin.close()
+                try:
+                    self.dog.wait(3)
+                except subprocess.TimeoutExpired:
+                    self.dog.kill()
+            self.s.close()      # 不重設 FPGA，編碼器位置會留著

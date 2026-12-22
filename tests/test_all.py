@@ -342,17 +342,17 @@ try: homing.Homing(r, wr, real=False).run(learn=True); e = None
 except homing.HomingError as x: e = x
 k = homing.load(); ok("手腕：另一個開關沒訊號，超過 3 度就停，已量到的有存", e and "感測器 5" in str(e) and list(k) == ["4"] and -97.5 < low[0] < -95, (e, low)); r.close(); homing.FILE = _f
 def wrist4(c, at=12.0, up=1.0, half=9.5):
-    """真機量到的樣子：4 號開關在 A4 -94.3 度觸發，A5 轉到 at 度附近會早 up 度觸發。"""
-    q = counts_to_deg(c); return q[3] < -94.3 + (up if abs(q[4] - at) < half else 0)
-W4 = {"4": dict(coord="A4", dir=-1, angle=-94.3, pose=[0, 0, 0, -94.3, -40], rough=True, check=True), "5": dict(coord="A4", dir=-1, angle=-93.64, pose=[0, 0, 0, -93.64, -40], rough=True, check=True)}
+    """真機量到的樣子：A5 在 at 度附近時，4 號開關在 A4 約 -93.3 度觸發，其他角度手腕頂到底也碰不到。"""
+    q = counts_to_deg(c); return abs(q[4] - at) < half and q[3] < -94.3 + up
+W5 = {"5": dict(coord="A4", dir=-1, angle=-93.64, pose=[0, 0, 0, -93.64, 0])}
 def roll(skew=(0,) * 5, **kw):
     """讓手臂自己找 A5。回傳 (存檔的資料, 有沒有回到原點且馬達開著)。"""
-    homing.FILE = os.path.join(tempfile.mkdtemp(), "homing.json"); s, r = new(); homing.practice(s, list(skew)); t = dict({k: dict(v) for k, v in W4.items()}, A5=dict(coord="A5", dir=1, angle=0.0, pose=[0, 0, 0, -90, 0], rough=True))
+    homing.FILE = os.path.join(tempfile.mkdtemp(), "homing.json"); s, r = new(); homing.practice(s, list(skew)); t = dict({k: dict(v) for k, v in W5.items()}, A5=dict(coord="A5", dir=1, angle=0.0, pose=[0, 0, 0, -90, 0], rough=True))
     s.switch[3], s.switch[4] = (lambda e: wrist4(e, **kw)), (lambda e: counts_to_deg(e)[3] < -93.64)
     homing.save(t); r.zero(); r.enable(); homing.Homing(r, t, real=False).run(learn=True); back = r.enabled and max(abs(a - b) for a, b in zip(r.fb, C.HOME_POSE)) < .5 and not any(x.read() for x in r.hw.remove); r.close()
     return homing.load(), back, t
 _v, homing.ROLL_SPEED = homing.ROLL_SPEED, 14.0
-k5, back, _ = roll((0, 0, 0, .3, 0)); ok("A5：用 4 號開關提早觸發的地方找到", back and not any("rough" in v or "check" in v for v in k5.values()) and abs(k5["A5"]["angle"] - 12) < .7, k5["A5"])
+k5, back, _ = roll((0, 0, 0, .3, 0)); ok("A5：轉到 4 號開關觸發的地方找到", back and not any("rough" in v for v in k5.values()) and abs(k5["A5"]["angle"] - 12) < .7, k5["A5"])
 s, r, res, e = cal([0, 0, 0, 2, 5], k5, lambda s, r: s.switch.__setitem__(slice(3, 5), [wrist4, lambda c: counts_to_deg(c)[3] < -93.64])); ok("  之後 A5 會自動校正", isinstance(res, list) and e < .6, (res, e)); r.close()
 k, back, t = roll(up=0); ok("A5 沒有影響開關時會說明並回原點", back and "A5" not in k and "A5" in homing.missing(t), k)
 def fails(**kw):

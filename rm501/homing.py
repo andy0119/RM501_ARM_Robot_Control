@@ -18,11 +18,11 @@ BACK = 3.0                  # 碰到後退開幾度
 FAST, SLOW = 2.0, 0.5       # 第一次、之後碰感測器的速度 (度/秒)
 TRAVEL = 0.2                # 其他移動最快的速度比例 (真機)
 QUICK, QUICK_TRAVEL = 5.0, 0.4      # 感測器位置記住之後，第一次碰和其他移動改用的速度
-# A5 沒有自己的極限開關，但轉到某個角度時 4 號開關會早約 0.7 度觸發 (真機量到)。
-# 量 4、5 號開關時 A5 要轉開 (pose 的 A5 = -40)，不然 A5 歪一點就會量錯 A4。
-# 找 A5 時把 A4 放在 4 號觸發點上方一點點，左右掃過去，取觸發範圍的中間當作 A5 的位置
+# 真機量到：5 號開關是 A4 的，A5 轉到哪裡都在同一個 A4 角度觸發。4 號開關是 A5 的：手腕放到最低時，
+# 只有 A5 在約 3~21 度之間才碰得到，其他角度手腕頂到底也不會觸發。
+# 所以先用 5 號校正 A4，再把 A4 停在 5 號觸發點附近，左右轉 A5，取 4 號觸發範圍的中間當作 A5 的位置
 ROLL, NEAR, ROLL_SPEED = 40.0, 25.0, 6.0    # 找的時候、記住之後左右各掃幾度，幾度/秒
-HEIGHTS = (0.9, 0.75, 0.6, 0.45, 0.3)   # A4 命令在 4 號觸發點上方幾度，由高往低試
+HEIGHTS = (0.25, 0.1, -0.05, -0.2)      # A4 命令比 5 號觸發點高幾度，由高往低試。再低 1 度就頂到底了
 WIDE, SAME = 30.0, 2.0                  # 觸發範圍最寬幾度 (真機約 19)、左右兩次的中間點最多差幾度
 ALIGNED = 1.5               # 找 A5 前，A4 和上次對準的位置最多差幾度；差太多代表歸零時沒對準，A5 也不可信
 WRIST = 3.0                 # 手腕摩擦大，第一次碰最快幾度/秒，太快會跟不上而斷電 (真機遇過)
@@ -65,7 +65,7 @@ def load():
         raise HomingError(tr("homing.json 讀不懂：%s") % e)
     try:
         for k, e in data.items():
-            if (k not in ("1", "2", "3", "4", "5") and (k, e["coord"]) != ("A5", "A5")) or (k == "A5" and not e.get("rough") and not 0 < float(e["height"]) < 2) or e["coord"] not in UNIT or e["dir"] not in (1, -1) or len(e["pose"]) != 5:
+            if (k not in ("1", "2", "3", "4", "5") and (k, e["coord"]) != ("A5", "A5")) or (k == "A5" and not e.get("rough") and not abs(float(e["height"])) < 1) or e["coord"] not in UNIT or e["dir"] not in (1, -1) or len(e["pose"]) != 5:
                 raise ValueError(k)
             float(e["angle"]), [float(v) for v in e["pose"]]
     except (KeyError, TypeError, ValueError, AttributeError) as e:
@@ -191,11 +191,11 @@ class Homing:
         return (None, False) if wide or abs(c[0] - c[1]) > SAME else (sum(c) / 2, False)
 
     def _roll(self, e, learn):
-        """用 4 號開關找 A5。A4 必須剛用 4 號開關校正過。learn：試不同高度並記住。找不到回傳 None (learn) 或中止。"""
-        top = next((x["angle"] for x in self.table.values() if x["coord"] == "A4" and x is self.table.get("4")), None)
-        if top is None:
-            raise HomingError(tr("A5 要先有 4 號開關的資料"))
-        self._remove(3, True)           # 沿路會碰到開關，不能讓 FPGA 切斷馬達。A4 停在觸發點上方，不會往下頂
+        """用 4 號開關找 A5。A4 必須剛用 5 號開關校正過。learn：試不同高度並記住。找不到回傳 None (learn) 或中止。"""
+        if self.table.get("5", {}).get("coord") != "A4":
+            raise HomingError(tr("A5 要先有 5 號開關的資料"))
+        top = self.table["5"]["angle"]
+        self._remove(3, True)           # 沿路會碰到開關，不能讓 FPGA 切斷馬達。A4 停在 5 號觸發點附近，還沒頂到底
         self._remove(4, True)
         mid = None
         for h in HEIGHTS if learn else (e["height"],):
@@ -222,12 +222,11 @@ class Homing:
             self._travel(C.HOME_POSE)
             for k in sorted(self.table):
                 rough = learn and bool(self.table[k].get("rough"))
-                need = k == "4" and self.table.get("A5", {}).get("rough")      # 找 A5 之前，A4 要先用 4 號開關校準
+                need = k == "5" and self.table.get("A5", {}).get("rough")      # 找 A5 之前，A4 要先用 5 號開關校準
                 if learn and not rough and not need:
                     continue            # 量過的不用重跑
                 # 位置已在真機上量過才加快。最後兩次慢碰不變，準度才不會變差
-                check = learn and bool(self.table[k].pop("check", False) or need)  # 大概位置已經知道，重量時順便看歸零有沒有對準
-                self.fast, self.travel = (FAST, TRAVEL) if rough and not check else (QUICK, QUICK_TRAVEL)
+                self.fast, self.travel = (FAST, TRAVEL) if rough else (QUICK, QUICK_TRAVEL)
                 if k in ("4", "5", "A5"):
                     self.fast = min(self.fast, WRIST)
                 if k == "A5":
@@ -247,7 +246,7 @@ class Homing:
                 self.say(tr("自動校正：感測器 %s") % k)
                 i = int(k) - 1
                 res.append((int(k), *self._axis(i, self.table[k], rough)))
-                if check and abs(res[-1][2]) > ALIGNED:
+                if learn and need and abs(res[-1][2]) > ALIGNED:
                     raise HomingError(tr("手腕和上次對準的位置差 %.1f 度。請關閉馬達，重新對準原點標記並歸零") % abs(res[-1][2]))
                 if learn:
                     save({k: self.table[k]})        # 量到一個就存一個

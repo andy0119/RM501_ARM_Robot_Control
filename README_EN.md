@@ -105,7 +105,7 @@ The encoders only count "how far from the zero point", and the count lives in th
 |---|---|
 | Normal moves, motor ON/OFF, E-stop | Kept |
 | Simulation, "Connect" scan, viewing cameras | Kept, the arm is not touched |
-| "Connect real", running `1_check_connection.py` | **Assume it is lost**; zero again after connecting |
+| "Connect real", running `1_check_connection.py` or `5_sensor_test.py` | **Assume it is lost**; zero again after connecting |
 | cRIO power off or restart, switching to the table, running LabVIEW | **Lost** |
 | Slipping gears, gripper hitting something, loose encoder cable | May shift without the program noticing |
 
@@ -129,6 +129,14 @@ python 1_check_connection.py
 ```
 
 This loads the FPGA file, so the stored encoder positions are lost. Push each axis and check the angle changes.
+
+**B2. Sensor test (optional, motor power off)**
+
+```
+python 5_sensor_test.py
+```
+
+Push each axis slowly by hand. It records the angle where each sensor triggers and whether it repeats, to tell if the sensors can be used for automatic homing. Press Ctrl+C for the result; logs are saved in `sensor_logs`. Zero the arm again afterwards.
 
 **C. First motion (someone's hand on the physical E-stop, nothing under the arm)**
 

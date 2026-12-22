@@ -277,6 +277,31 @@ else:
         cam.n, cam.t0 = -1, time.monotonic() - n * 1.2 - .1; cam.step(); v = cal.look(cam.frame)
         if cal.why_not(v) is None: cal.add(v)
     cal.solve(); ok("校正焦距誤差 < 0.5%", abs(cal.K[0, 0] / cam.K[0, 0] - 1) < .005 and cal.result["error_px"] < .3, cal.result["error_px"])
+# --- 感測器測試的判斷 ---
+from rm501.core import deg_to_counts
+from rm501.sensors import Recorder
+def sense(moves, hit, step=.1):
+    """moves = 依序推到的姿勢，hit(角度, 編碼器) = 5 個感測器的狀態。"""
+    rec, q, t = Recorder(), list(C.HOME_POSE), 0.0
+    for m in moves:
+        n = max(1, int(max(abs(a - b) for a, b in zip(m, q)) / step)); q0 = q
+        for j in range(1, n + 1):
+            q = [a + (b - a) * j / n for a, b in zip(q0, m)]; e = [round(v) for v in deg_to_counts(q)]
+            t += .01; rec.add(t, e, hit(q, e))
+    return rec
+H0 = C.HOME_POSE
+def pose(i, v, **k): return [v if j == i else k.get("a%d" % (j + 1), H0[j]) for j in range(5)]
+sw = lambda q, e: [q[0] > 40, False, True, q[3] > -20, False]
+rec = sense([pose(0, v) for v in (45, 30) * 3] + [pose(1, -30), H0], sw)
+k, _, n, g = rec.judge(0); ok("感測器：穩定的極限開關", k == "good" and len(g) == 1 and abs(g[0][1][0] - 40) < .2 and len(g[0][1]) == 3, (k, g))
+ok("感測器：沒觸發、一直 True、沒推動", [rec.judge(i)[0] for i in (1, 2, 4)] == ["never", "always", "still"])
+ok("感測器：次數不夠", sense([pose(0, 45)], sw).judge(0)[0] == "few")
+ok("感測器：推太快", sense([pose(0, v) for v in (45, 30) * 3], sw, 1.3).judge(0)[0] == "fast")
+ok("感測器：每圈一次的訊號", sense([pose(0, 50), pose(0, 0)] * 3, lambda q, e: [e[0] % 1600 < 100] + [False] * 4).judge(0)[0] == "many")
+w = [pose(3, v, a5=r) for r in (0, 30, -40) for v in (-60, -10, -60)]
+rec = sense(w, sw); k, _, n, g = rec.judge(3); ok("感測器：差動機構找出是 A4", (k, n) == ("good", "A4") and abs(g[0][1][0] + 20) < .2, (k, n, g))
+rec = Recorder(); [rec.add(t, [c, 0, 0, 0, 0], [s] + [False] * 4) for t, c, s in ((0, 0, 0), (.01, 40, 1), (.02, 42, 0), (.03, 44, 1))]
+ok("感測器：接點彈跳只算一次", rec.bounces[0] == 1 and sum(len(v) for _, v in rec.groups(0, "A1")) == 1)
 # --- 英文翻譯：每一句顯示的中文都要有英文 ---
 import ast as _ast, glob as _glob, json as _json, re as _re
 _en = _json.load(open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "rm501", "lang_en.json"), encoding="utf-8"))

@@ -1,4 +1,5 @@
 """找出電腦接了哪些設備：cRIO、相機、COM 埠。只讀取狀態，不會動到手臂。"""
+from .lang import tr
 import re
 import socket
 import subprocess
@@ -29,21 +30,21 @@ def ping(ip):
 def crio():
     """(正常嗎, 說明)"""
     if not re.fullmatch(r"(\d{1,3}\.){3}\d{1,3}", C.IP) or any(int(v) > 255 for v in C.IP.split(".")):
-        return False, "IP 格式不對"
+        return False, tr("IP 格式不對")
     if ping(C.IP):
-        return True, "%s 有回應" % C.IP
+        return True, tr("%s 有回應") % C.IP
     net = ".".join(C.IP.split(".")[:2 if C.IP.startswith("169.254.") else 3]) + "."
     ips = my_ips()
     if not any(i.startswith(net) for i in ips):
-        return False, "%s 沒有回應。電腦的 IP 是 %s，和它不同網段 (%sx)。請檢查網路線和 cRIO 電源" % (C.IP, "、".join(ips) or "(沒有網路)", net)
-    return False, "%s 沒有回應。網段正確，請檢查 cRIO 電源，或 IP 是否改過" % C.IP
+        return False, tr("%s 沒有回應。電腦的 IP 是 %s，和它不同網段 (%sx)。請檢查網路線和 cRIO 電源") % (C.IP, tr("、").join(ips) or tr("(沒有網路)"), net)
+    return False, tr("%s 沒有回應。網段正確，請檢查 cRIO 電源，或 IP 是否改過") % C.IP
 
 
 def driver():
     from .fpga import check_driver
     try:
         check_driver()
-        return True, "NI 驅動和 nifpga 已安裝"
+        return True, tr("NI 驅動和 nifpga 已安裝")
     except Exception as e:
         return False, str(e).split("\n")[0]
 
@@ -65,9 +66,9 @@ def cameras():
         if role in found:
             out.append((role, True, found[role].GetModelName()))
         elif bad_ip:
-            out.append((role, False, "找到 %s，但它的 IP %s 和電腦不同網段。請用 pylon IP Configurator 修改" % (model, bad_ip)))
+            out.append((role, False, tr("找到 %s，但它的 IP %s 和電腦不同網段。請用 pylon IP Configurator 修改") % (model, bad_ip)))
         else:
-            out.append((role, False, "找不到 %s。%s" % (model, "請檢查 USB 3.0 線" if role == "hand" else "請檢查網路線和供電")))
+            out.append((role, False, tr("找不到 %s。%s") % (model, tr("請檢查 USB 3.0 線") if role == "hand" else tr("請檢查網路線和供電"))))
     return out
 
 

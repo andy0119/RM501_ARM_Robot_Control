@@ -1,5 +1,6 @@
 """匯入的 3D 模型 (STL、OBJ)：工件、桌子、鋁架等等。只用來看，不會檢查碰撞。
    檔案會複製到 models 資料夾，位置記在 models/scene.json，下次開啟還在。"""
+from .lang import tr
 import json
 import os
 import re
@@ -17,9 +18,9 @@ def read(name):
     """回傳 (點, 三角形)，單位照檔案 (通常是 mm)。"""
     ext = os.path.splitext(name)[1].lower()
     if ext in (".step", ".stp", ".dwg", ".dxf", ".f3d", ".sldprt", ".iges", ".igs", ".ipt"):
-        raise ValueError("不能直接讀 %s。請用 Fusion 開啟，再匯出成 STL" % ext)
+        raise ValueError(tr("不能直接讀 %s。請用 Fusion 開啟，再匯出成 STL") % ext)
     if ext not in (".stl", ".obj"):
-        raise ValueError("只能匯入 .stl 或 .obj")
+        raise ValueError(tr("只能匯入 .stl 或 .obj"))
     with open(name, "rb") as f:
         d = f.read()
     index, pts, tris = {}, [], []
@@ -46,7 +47,7 @@ def read(name):
         v = [tuple(float(x) for x in m) for m in re.findall(r"vertex\s+(\S+)\s+(\S+)\s+(\S+)", d.decode("ascii", "replace"))]
         tris = [tuple(add(p) for p in v[k:k + 3]) for k in range(0, len(v) - 2, 3)]
     if not tris or not pts or any(i < 0 or i >= len(pts) for t in tris for i in t):
-        raise ValueError("檔案裡沒有可以用的面")
+        raise ValueError(tr("檔案裡沒有可以用的面"))
     return pts, tris
 
 

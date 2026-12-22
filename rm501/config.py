@@ -1,4 +1,5 @@
 """所有可調參數。長度 m，角度 deg。"""
+from .lang import tr
 import os
 
 _HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -32,7 +33,7 @@ H, A2, A3, D5 = 0.165, 0.220, 0.160, 0.206   # 桌面到肩、上臂、前臂、
 # 原點 = 歸零時手臂實際擺的姿勢，HOME 也會回到這裡。
 # 實驗室用的原點 (學長論文圖 4.17)：上臂和前臂直立、夾爪水平朝前。原廠 Home (前臂水平、夾爪朝下) 則是 [0, 0, -90, -90, 0]
 HOME_POSE = [0.0, 0.0, 0.0, -90.0, 0.0]
-HOME_TEXT = "上臂和前臂都直立，夾爪水平朝前"
+HOME_TEXT = tr("上臂和前臂都直立，夾爪水平朝前")
 
 # --- 角度範圍：原廠規格 (共 300 / 130 / 90 / 180 / 360 度) ---
 # 原廠只給總角度。往兩邊各幾度參考 diegopenilla/RM501_Pi 在真的 RM-501 上的設定，
@@ -73,7 +74,7 @@ GRIP_HOLD = False                     # 斷電後夾不住東西才改 True：GR
 # lens = 鏡頭焦距 mm，near = 最近能對焦的距離 mm，um = 一個像素的大小
 CAMERAS = {
     # 手臂上：forward = 鏡頭前端在手腕轉軸前方多遠，up = 在夾爪上方多高 (m)。朝夾爪的方向看
-    "hand": dict(name="手臂上", forward=0.12, up=0.055, lens=25.0, near=300.0, pixels=(1440, 1080), um=3.45),
+    "hand": dict(name=tr("手臂上"), forward=0.12, up=0.055, lens=25.0, near=300.0, pixels=(1440, 1080), um=3.45),
     # 外面：鏡頭前端的 X, Y, 離桌面高度 (m)，朝正下方。數字來自學長的 MATLAB 程式
-    "out": dict(name="外面", pos=(0.466, 0.005, 0.666), lens=25.0, near=300.0, pixels=(658, 492), um=5.6),
+    "out": dict(name=tr("外面"), pos=(0.466, 0.005, 0.666), lens=25.0, near=300.0, pixels=(658, 492), um=5.6),
 }

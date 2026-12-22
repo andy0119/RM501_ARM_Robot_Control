@@ -1,6 +1,7 @@
 """3D 顯示：手臂模型、預定軌跡 (藍)、實際走過的軌跡 (橘)、目前位置和速度。只用 tkinter，不用另外安裝。
    左鍵拖曳旋轉，滾輪縮放。外形比例參考 Jakob Flierl 的 RM-501 模擬器 (LGPL-2.1, github.com/koppi/rm501)，
    程式是另外寫的。外形是示意圖，不能拿來判斷碰撞。"""
+from .lang import tr
 import time
 import tkinter as tk
 from math import cos, hypot, pi, radians, sin
@@ -160,16 +161,17 @@ def model(q, xy, grip=0.5, camera=True):
 
 
 class View(tk.Canvas):
-    VIEWS = {"斜": (-55, 18), "前": (0, 2), "側": (-90, 2), "上": (-90, 89)}
+    VIEWS = {tr("斜"): (-55, 18), tr("前"): (0, 2), tr("側"): (-90, 2), tr("上"): (-90, 89)}
     FAR = .35                                   # 透視的強弱
     MID = (.10, 0, .17)                         # 畫面中心對準的位置
     LIGHT = (.36, -.62, .70)
 
     def __init__(self, p, **k):
         super().__init__(p, bg="#0d1014", highlightthickness=0, **k)
-        self.az, self.el, self.zoom = *self.VIEWS["斜"], 1.0
+        self.az, self.el, self.zoom = *self.VIEWS[tr("斜")], 1.0
         self.trail, self.plan, self.drag, self.grip = [], [], None, None
         self.four = self.wire = self.cams = False
+        self.show_plan = self.show_trail = True     # 要不要畫預定、實際路徑
         self.last, self.vel, self.prev = (list(C.HOME_POSE), [0, 0], False), [0.0] * 11, None
         self.part = self.target = self.ghostq = self.axis = None    # 選取的模型、拖手臂的目標、正在拖的軸
         self.reach = True
@@ -336,8 +338,10 @@ class View(tk.Canvas):
                     for p in P[1:]:
                         self.line([o, p], col)
                     self.create_polygon(*[c for p in P[1:] for c in self.project(p)[:2]], fill="", outline=col, width=2)
-        self.line(self.plan, "#4aa8ff", 2)
-        self.line(self.trail, "#ffc23c", 2)
+        if self.show_plan:
+            self.line(self.plan, "#4aa8ff", 2)
+        if self.show_trail:
+            self.line(self.trail, "#ffc23c", 2)
         if self.ghostq and self.target is not None:             # 拖手臂時，目標姿勢畫成線框
             for L in model(self.ghostq, self.last[1], .5, camera=False).lines:
                 self.line(L, "#6fc3ff")
@@ -361,9 +365,9 @@ class View(tk.Canvas):
         v = [0.0] * 11 if ghost else self.vel
         z0 = lambda a: 0.0 if abs(a) < .05 else a
         rows = [("X", x * 1000, v[0]), ("Y", y * 1000, v[1]), ("Z", z * 1000, v[2]), ("RX", q[4], v[3]), ("RY", -p, v[4]), ("RZ", q[0], v[5])]
-        t = "XYZ       位置     速度\n" + "\n".join("%-3s%9.1f%9.1f" % (a, z0(b), z0(c)) for a, b, c in rows)
-        t += "\n\n關節      角度     速度\n" + "\n".join("A%d %9.2f%9.1f" % (i + 1, z0(q[i]), z0(v[6 + i])) for i in range(5))
-        t += "\n\n夾爪  " + {True: "TRUE", False: "FALSE", None: "--"}[self.grip]
+        t = tr("XYZ       位置     速度\n") + "\n".join("%-3s%9.1f%9.1f" % (a, z0(b), z0(c)) for a, b, c in rows)
+        t += tr("\n\n關節      角度     速度\n") + "\n".join("A%d %9.2f%9.1f" % (i + 1, z0(q[i]), z0(v[6 + i])) for i in range(5))
+        t += tr("\n\n夾爪  ") + {True: "TRUE", False: "FALSE", None: "--"}[self.grip]
         self.create_text(10, 8, anchor="nw", text=t, fill="#6fc3ff" if ghost else "#39d98a", font=("Consolas", 10))
 
     def draw(self):
@@ -379,7 +383,7 @@ class View(tk.Canvas):
                 M.quads += m.quads
                 M.lines += m.lines
         if self.four:
-            for i, (n, (az, el)) in enumerate((("側", self.VIEWS["側"]), ("前", self.VIEWS["前"]), ("上", self.VIEWS["上"]), ("3D", (self.az, self.el)))):
+            for i, (n, (az, el)) in enumerate(((tr("側"), self.VIEWS[tr("側")]), (tr("前"), self.VIEWS[tr("前")]), (tr("上"), self.VIEWS[tr("上")]), ("3D", (self.az, self.el)))):
                 b = (i % 2 * w / 2, i // 2 * h / 2, w / 2, h / 2)
                 self.camera(b, az, el, 1.1 * (self.zoom if n == "3D" else 1), n == "3D")
                 self.scene(M, tip, ghost)
@@ -391,9 +395,9 @@ class View(tk.Canvas):
             self.scene(M, tip, ghost)
             self.hud(q, ghost)
         if ghost:
-            self.create_text(w - 10, h - 8, anchor="se", text="預演中，手臂不會動", fill="#6fc3ff")
+            self.create_text(w - 10, h - 8, anchor="se", text=tr("預演中，手臂不會動"), fill="#6fc3ff")
         if not all(C.XY_COUNTS_PER_MM) and any(xy):
-            self.create_text(10, h - 8, anchor="sw", text="底板比例尚未校正，位移僅示意", fill="#e0a526")
+            self.create_text(10, h - 8, anchor="sw", text=tr("底板比例尚未校正，位移僅示意"), fill="#e0a526")
 
 
 from . import camview as V      # noqa: E402  放在最後，因為 camview 也要用到上面的 Mesh 和 model

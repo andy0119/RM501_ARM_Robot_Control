@@ -1,4 +1,5 @@
 """手臂 FPGA 的讀寫。真機與模擬共用同一個類別，差別只在 session。"""
+from .lang import tr
 import subprocess
 import sys
 import threading
@@ -13,13 +14,13 @@ def find(regs, name):
     for k in regs:
         if k.strip() == name.strip():
             return regs[k]
-    raise KeyError("FPGA 檔裡找不到 %r" % name)
+    raise KeyError(tr("FPGA 檔裡找不到 %r") % name)
 
 
 DRIVER_HELP = (
-    "找不到 NiFpga.dll。請確認電腦已安裝相容的 NI CompactRIO 驅動。"
+    tr("找不到 NiFpga.dll。請確認電腦已安裝相容的 NI CompactRIO 驅動。"
     "重裝 Python 套件 nifpga 無法補上 DLL。\n"
-    "本專案的 cRIO-9104 需注意 Windows 版本，請看 README「接真機」。"
+    "本專案的 cRIO-9104 需注意 Windows 版本，請看 README「接真機」。")
 )
 
 
@@ -29,7 +30,7 @@ def _load_nifpga():
     except ModuleNotFoundError as exc:
         if exc.name != "nifpga":
             raise
-        raise RuntimeError("請先執行 python -m pip install nifpga") from exc
+        raise RuntimeError(tr("請先執行 python -m pip install nifpga")) from exc
     return nifpga
 
 
@@ -44,7 +45,7 @@ def check_driver():
     try:
         ctypes.CDLL(path)
     except OSError as exc:
-        raise RuntimeError(f"無法載入 {path}，請檢查驅動位元數及相依檔案。{exc}") from exc
+        raise RuntimeError(tr("無法載入 %s，請檢查驅動位元數及相依檔案。%s") % (path, exc)) from exc
     return path
 
 
@@ -85,7 +86,7 @@ class ArmFpga:
                                         stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                         cwd=C._HERE)
             if self.dog.stdout.readline().strip() != b"ready":
-                raise RuntimeError("看門狗啟動失敗，為了安全不繼續")
+                raise RuntimeError(tr("看門狗啟動失敗，為了安全不繼續"))
 
     def read(self):
         return [int(e.read()) for e in self.enc]
@@ -101,7 +102,7 @@ class ArmFpga:
         """告訴看門狗程式還活著。"""
         if self.dog:
             if self.dog.poll() is not None:
-                raise RuntimeError("看門狗停止了")
+                raise RuntimeError(tr("看門狗停止了"))
             self.dog.stdin.write(b".")
             self.dog.stdin.flush()
 

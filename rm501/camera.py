@@ -1,11 +1,12 @@
 """兩台 Basler 相機。需要: pip install pypylon numpy
    手臂上 acA1440-220uc (USB 3.0)、外面 acA640-120gc (網路線)。"""
+from .lang import tr
 import struct
 import threading
 import time
 import zlib
 
-ROLES = (("hand", "手臂上", "acA1440"), ("out", "外面", "acA640"))
+ROLES = (("hand", tr("手臂上"), "acA1440"), ("out", tr("外面"), "acA640"))
 LENS_MM = 25.0                              # 鏡頭焦距
 PIXEL_UM = {"acA1440": 3.45, "acA640": 5.6}
 
@@ -73,18 +74,18 @@ class Camera:
             while not self._stop.is_set():
                 g = self.cam.RetrieveResult(1000, self.p.TimeoutHandling_Return)
                 if g is None or not g.IsValid():
-                    self.error = "收不到影像"
+                    self.error = tr("收不到影像")
                     continue
                 with g:
                     if not g.GrabSucceeded():
-                        self.error = "影像不完整: %s" % g.GetErrorDescription()
+                        self.error = tr("影像不完整: %s") % g.GetErrorDescription()
                         continue
                     self.frame = self.conv.Convert(g).GetArray().copy()
                 now = time.monotonic()
                 self.fps, last = .8 * self.fps + .2 / max(1e-3, now - last), now
                 self.count, self.error = self.count + 1, None
         except Exception as e:
-            self.error = "相機中斷: %s" % e
+            self.error = tr("相機中斷: %s") % e
 
     def exposure(self, ms=None):
         """曝光時間 (毫秒)。給 ms 就設定，並關掉自動曝光。"""

@@ -1,4 +1,5 @@
 """Robot：背景執行控制迴圈，提供 enable / move_joints / move_xyz 等指令。"""
+from .lang import tr
 import atexit
 import threading
 import time
@@ -54,7 +55,7 @@ class Robot:
             except Exception as e:
                 with self._lock:
                     self.enabled = self.go = False
-                    self.core.fault = self.core.fault or "通訊中斷: %s" % e
+                    self.core.fault = self.core.fault or tr("通訊中斷: %s") % e
                 try:
                     self.hw.off()
                 except Exception:
@@ -71,7 +72,7 @@ class Robot:
             self.core.sync(self.fb)
             return
         if dt > C.MAX_GAP:
-            self.core.fault = "控制迴圈中斷 %.2f 秒，電腦或網路太慢" % dt
+            self.core.fault = tr("控制迴圈中斷 %.2f 秒，電腦或網路太慢") % dt
         self.fb, self.pwm = self.core.step(enc, self.tgt, self.go, self.speed * self.override, min(dt, 0.05))
         if self.core.fault:
             self.enabled = self.go = False
@@ -115,11 +116,11 @@ class Robot:
         """把目前姿勢當成原點 (config.HOME_POSE)。手臂要先對準原點標記。"""
         with self._lock:
             if self.enabled:
-                raise RobotError("請先停用馬達再歸零")
+                raise RobotError(tr("請先停用馬達再歸零"))
             self.hw.zero()
             self.fb = counts_to_deg(self.hw.read())
             if max(abs(a - b) for a, b in zip(self.fb, C.HOME_POSE)) > 1:
-                raise RobotError("歸零失敗，編碼器沒有歸零")
+                raise RobotError(tr("歸零失敗，編碼器沒有歸零"))
             self.core.sync(self.fb)
             self.tgt = list(self.fb)
 
@@ -128,7 +129,7 @@ class Robot:
         check_limits(q)
         with self._lock:
             if not self.enabled:
-                raise RobotError(self.fault or "請先啟用馬達")
+                raise RobotError(self.fault or tr("請先啟用馬達"))
             q = [float(v) for v in q]
             check_clearance(self.fb, q)
             self.core.plan(q)
@@ -139,11 +140,11 @@ class Robot:
         """開始走算好的直線或圓滑路徑，不等待。"""
         with self._lock:
             if not self.enabled:
-                raise RobotError(self.fault or "請先啟用馬達")
+                raise RobotError(self.fault or tr("請先啟用馬達"))
             if self.core.moving:
-                raise RobotError("還在移動中")
+                raise RobotError(tr("還在移動中"))
             if max(abs(a - b) for a, b in zip(self.core.ref, track.qs[0])) > 1:
-                raise RobotError("手臂不在這段路線的起點")
+                raise RobotError(tr("手臂不在這段路線的起點"))
             self.core.plan(track.qs[-1])
             track.begin(self.core.ref)
             self.core.line = track
@@ -159,18 +160,18 @@ class Robot:
                 if self.fault:
                     raise RobotError(self.fault)
                 if not self.go:
-                    raise RobotError("移動被中止")
+                    raise RobotError(tr("移動被中止"))
                 still = 0 if self.core.moving else still + 1
                 tgt, fb = self.tgt, self.fb
             if time.monotonic() - t0 > timeout:
                 self.stop()
-                raise RobotError("移動逾時，已停住")
+                raise RobotError(tr("移動逾時，已停住"))
         time.sleep(0.3)
         fb = self.fb
         for i in range(5):
             if abs(fb[i] - tgt[i]) > C.ARRIVE_TOL[i]:
                 self.stop()
-                raise RobotError("第 %d 軸沒有到位：目標 %.1f，實際 %.1f" % (i + 1, tgt[i], fb[i]))
+                raise RobotError(tr("第 %d 軸沒有到位：目標 %.1f，實際 %.1f") % (i + 1, tgt[i], fb[i]))
 
     def command(self):
         """目前的命令角度 (停用時為實際角度)。"""
@@ -181,7 +182,7 @@ class Robot:
         """連續微動：往一個方向一直走，直到 stop()、極限，或快碰到桌面。"""
         with self._lock:
             if not self.enabled:
-                raise RobotError(self.fault or "請先啟用馬達")
+                raise RobotError(self.fault or tr("請先啟用馬達"))
             q, best = list(self.core.ref), None
             end = C.QMAX[i] if sign > 0 else C.QMIN[i]
             while q[i] != end:
@@ -194,7 +195,7 @@ class Robot:
                     break
                 best = q
             if best is None:
-                raise RobotError("A%d 已到極限或太靠近桌面" % (i + 1))
+                raise RobotError(tr("A%d 已到極限或太靠近桌面") % (i + 1))
             self.speed = 1.0
             self.start_joints(best)
 
@@ -220,7 +221,7 @@ class Robot:
                 self.hw.gripper(False, False)
                 return
             if not self.enabled:
-                raise RobotError(self.fault or "請先開啟馬達")
+                raise RobotError(self.fault or tr("請先開啟馬達"))
             self.hw.gripper(True, bool(close) != C.GRIP_REVERSE)
             self.grip = bool(close)
             end = time.perf_counter() + C.GRIP_SEC
@@ -228,7 +229,7 @@ class Robot:
         while wait and time.perf_counter() < end + 0.05:
             time.sleep(0.02)
             if not self.enabled:
-                raise RobotError(self.fault or "夾爪動作被中止")
+                raise RobotError(self.fault or tr("夾爪動作被中止"))
 
     def close(self):
         if self._stop.is_set():

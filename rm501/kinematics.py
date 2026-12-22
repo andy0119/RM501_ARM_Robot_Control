@@ -1,4 +1,5 @@
 """RM-501 正逆運動學。q = [q1..q5] deg，全 0 = 手臂和夾爪全部打直朝上。座標相對底座，z=0 是桌面。"""
+from .lang import tr
 from math import acos, atan2, cos, degrees, hypot, isfinite, radians, sin
 from . import config as C
 
@@ -26,11 +27,11 @@ def _solve(x, y, z, pitch, roll, tool=0.0):
     zw = z - d5 * sin(radians(pitch)) - C.H
     L = hypot(rw, zw)
     if rt < .001 or rw < -.08:
-        raise Unreachable("目標太靠近底座")
+        raise Unreachable(tr("目標太靠近底座"))
     if L > C.A2 + C.A3:
-        raise Unreachable("目標太遠，手臂搆不到")
+        raise Unreachable(tr("目標太遠，手臂搆不到"))
     if L < abs(C.A2 - C.A3):
-        raise Unreachable("目標太近，手臂折不進去")
+        raise Unreachable(tr("目標太近，手臂折不進去"))
     clip = lambda v: max(-1.0, min(1.0, v))
     g = degrees(acos(clip((C.A2 ** 2 + C.A3 ** 2 - L ** 2) / (2 * C.A2 * C.A3))))
     b = degrees(acos(clip((C.A2 ** 2 + L ** 2 - C.A3 ** 2) / (2 * C.A2 * L))))
@@ -43,10 +44,10 @@ def _solve(x, y, z, pitch, roll, tool=0.0):
 
 def check_limits(q):
     if len(q) != 5 or not all(isfinite(v) for v in q):
-        raise ValueError("需要 5 個有效的角度")
+        raise ValueError(tr("需要 5 個有效的角度"))
     for i, v in enumerate(q):
         if not C.QMIN[i] - 1e-6 <= v <= C.QMAX[i] + 1e-6:
-            raise Unreachable("第 %d 軸需要 %.1f 度，超出極限 [%.1f, %.1f]"
+            raise Unreachable(tr("第 %d 軸需要 %.1f 度，超出極限 [%.1f, %.1f]")
                               % (i + 1, v, C.QMIN[i], C.QMAX[i]))
 
 
@@ -56,7 +57,7 @@ AUTO = list(range(-90, 91)) + list(range(-91, -136, -1))     # 自動找俯仰�
 def ik(x, y, z, pitch=None, roll=0.0, tool=0.0, near=None):
     """逆運動學。pitch=None 時從 -90 (朝下) 開始自動找可行角度；給 near 就從最接近 near 的找起。到不了會丟 Unreachable。"""
     if not all(isfinite(v) for v in (x, y, z, roll)):
-        raise ValueError("座標含有無效數字")
+        raise ValueError(tr("座標含有無效數字"))
     if pitch is not None:
         return _solve(x, y, z, pitch, roll, tool)
     best = under = None
@@ -71,7 +72,7 @@ def ik(x, y, z, pitch=None, roll=0.0, tool=0.0, near=None):
         under = under or q                      # 手腕會低於桌面，有別的角度就不用這個
     if under:
         return under
-    raise Unreachable(str(best) if "第" not in str(best) else "這個位置超出手臂能彎的範圍")
+    raise Unreachable(str(best) if tr("第") not in str(best) else tr("這個位置超出手臂能彎的範圍"))
 
 
 def route(q0, q1):
@@ -154,7 +155,7 @@ def check_clearance(a, b, floor=-0.01, tool=0.0):
         q = [u + (v - u) * k / 40 for u, v in zip(a, b)]
         low = lowest(q, tool)
         if low < floor and low < min(za, floor) - 1e-6:
-            raise Unreachable("途中指尖會低於桌面 (%.0f mm)，請加一個較高的中間點" % (low * 1000))
+            raise Unreachable(tr("途中指尖會低於桌面 (%.0f mm)，請加一個較高的中間點") % (low * 1000))
 
 
 def line(q0, x, y, z, pitch=None, roll=None, tool=0.0):
@@ -166,7 +167,7 @@ def line(q0, x, y, z, pitch=None, roll=None, tool=0.0):
     except Unreachable:
         here = None
     if here is None or q0[2] > -2 or max(abs(u - v) for u, v in zip(here, q0)) > .6:
-        raise Unreachable("目前的姿勢不能開始走直線 (手臂太直或太靠近底座)，前面先加一行 PTP")
+        raise Unreachable(tr("目前的姿勢不能開始走直線 (手臂太直或太靠近底座)，前面先加一行 PTP"))
     if pitch is not None:
         return _line(q0, x, y, z, pitch, roll, tool)
     p, first = fk(q0, tool)[3], None
@@ -181,11 +182,11 @@ def line(q0, x, y, z, pitch=None, roll=None, tool=0.0):
 def _line(q0, x, y, z, pitch, roll, tool):
     a, b = list(fk(q0, tool)) + [q0[4]], [x, y, z, pitch, roll]
     if not all(isfinite(v) for v in b):
-        raise ValueError("座標含有無效數字")
+        raise ValueError(tr("座標含有無效數字"))
     try:
         _solve(*b, tool)
     except Unreachable as e:
-        raise Unreachable("直線的終點到不了，%s" % e)
+        raise Unreachable(tr("直線的終點到不了，%s") % e)
     d = hypot(x - a[0], y - a[1], z - a[2])
     n = max(2, min(5000, int(max(d / .001, abs(pitch - a[3]) / .25, abs(roll - a[4]) / .25)) + 1))
     low = lambda p: min(p[2], p[2] - tool * sin(radians(p[3])), p[2] - (C.D5 + tool) * sin(radians(p[3])))
@@ -195,10 +196,10 @@ def _line(q0, x, y, z, pitch, roll, tool):
         try:
             q = _solve(*p, tool)
         except Unreachable as e:
-            raise Unreachable("直線走到 %d%% 時%s。可以改用 PTP，或換一個 P (夾爪俯仰)" % (100 * k // n, e))
+            raise Unreachable(tr("直線走到 %d%% 時%s。可以改用 PTP，或換一個 P (夾爪俯仰)") % (100 * k // n, e))
         if low(p) < -0.01 and low(p) < first - 1e-6:
-            raise Unreachable("直線途中會低於桌面 (%.0f mm)" % (low(p) * 1000))
+            raise Unreachable(tr("直線途中會低於桌面 (%.0f mm)") % (low(p) * 1000))
         if max(abs(u - v) for u, v in zip(q, out[-1])) > 1.0:
-            raise Unreachable("直線經過手臂打直或底座正上方的位置，關節會轉太快。請改用 PTP")
+            raise Unreachable(tr("直線經過手臂打直或底座正上方的位置，關節會轉太快。請改用 PTP"))
         out.append(q)
     return out[1:]

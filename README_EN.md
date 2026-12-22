@@ -1,0 +1,218 @@
+# RM-501 Python Control System
+
+[中文](README.md)
+
+A Python control system for the Mitsubishi RM-501 5-axis arm, its electric gripper and the XY table, with an operator panel, 3D simulation and two cameras. The controller is an NI cRIO-9014 / 9104.
+
+## Features
+
+- **Manual control**: A1~A5, X Y Z and RX RY can be jogged by holding a button, moved in small steps, or sent to a typed target
+- **Forward/inverse kinematics**: finds the gripper angle automatically, shows the reachable range, and lifts first if a move would hit the table
+- **Path programs**: `PTP`, `LIN`, `CONT`, `LOOP`, `FOR`, `IF`, subprograms, `BASE`, `TOOL`, checked as you type
+- **3D simulation**: preview paths, show trails and speeds, import STL / OBJ, drag the arm
+- **Cameras**: live images from two Basler cameras, focusing, saving photos, and ChArUco lens calibration
+- **Protection**: joint limits, stop when an axis cannot follow, E-stop, watchdog power-off
+
+**So far this has only been tested in simulation, not on the real arm.** Read "Real machine" and "Safety" before connecting it.
+
+## Try it in simulation first (no arm needed)
+
+1. Install Python 3 (64-bit) and tick **Add Python to PATH**
+2. Put the whole folder at `C:\RM501_Python`. Avoid non-English characters in the path
+3. Type `cmd` in the folder's address bar, press Enter, and run:
+
+```
+python 2_control_panel.py
+```
+
+**The program always starts in simulation. It does not touch the real arm or erase its origin.** This simulation lets the arm and table move together. Add `--split` to simulate **the current real setup** (arm and table must be switched).
+
+## Panel
+
+- **Motor**: click the "Motor" lamp at the top to switch ON / OFF
+- **Origin**: clicking "Origin" at the top **zeroes** the arm. The arm does not move; it only tells the program "the arm is at the origin now". The "⌂ Home" button at the bottom moves the arm back there. "Set" only means zeroing was done since the program started; no sensor confirms it
+- **E-STOP (Esc)**: cuts power immediately. This is a software stop and **does not replace a physical E-stop**
+- **Speed**: click "Speed" to show 1~100% buttons and a slider. It can be changed while moving
+- **Manual**: "Hold" moves while the button is held and stops on release. 0.1 / 1 / 5 / 10 moves one small step per click (degrees for joints, mm for XYZ, x100 counts for the table)
+- **Typed targets**: type a number in a box on the right and press Enter to move only that axis. Fill several boxes and press "Move to target" to move them together; **empty boxes do not move**. Note that reaching an X, Y or Z position always needs several joints to turn. The grey numbers next to X, Y, Z are the values you can currently enter
+- **RX / RY / RZ**: RX is gripper roll (= A5), RY is pitch: 90 down, 0 horizontal. The arm has only 5 axes, so RZ follows the direction of X and Y and can only be read
+- **Language**: the button to the right of "Connect" switches 中文 / English. The program restarts in simulation, so turn the motor off first. The choice is saved in `language.txt`; the camera and calibration programs follow it too
+- **Connect**: scans the cRIO, NI driver, both cameras and COM ports. Missing packages can be installed with a button. "Connect real" and "Use simulation" can be switched at any time; turn the motor off first. A changed cRIO IP is saved in `crio_ip.txt`. Neither the arm nor the cameras use COM ports
+- **Program**: type directly, see the syntax below. You can also move to a position and press "Record PTP / LIN" to add a line
+- **3D View**: "Preview" plays the path on screen only; the arm does not move. Blue is planned, yellow is the actual path; the "Planned path" and "Actual path" buttons under the view turn each on or off. The top-left shows the current position and speed. "Wireframe" draws lines only; "4 views" shows side, front, top and 3D together. "Cameras" draws what both cameras see and shows their images next to the view, simulated or real. Camera positions and focal lengths are in `CAMERAS` in `config.py` and **are estimates until measured**. The proportions follow Jakob Flierl's RM-501 simulator (LGPL-2.1). The shapes are approximate and **cannot be used to check for collisions**
+- **Import 3D**: on the 3D View tab, load STL or OBJ (in mm; change "Scale" for other units). Click a model to select it, drag the colored arrows along X, Y, Z, or type numbers. Positions are remembered and files are kept in `models`. Export STEP or DWG to STL in Fusion first
+- **Drag arm**: drag the arrows to choose where the gripper should go; a blue wireframe appears first. The arm moves only when you press "Move here" or "Go in a line"
+
+## Writing path programs
+
+The syntax is close to KUKA KRL. Press "Help" in the panel for the full list.
+
+```
+HOME                              ; the first move must be HOME or a complete PTP
+BASE = {X 300, Y 0, Z 0, A 0}     ; work frame; later X Y Z are measured from here
+P1 = {X 20, Y -40, Z 100}         ; a point
+
+PTP P1
+FOR I = 0 TO 2
+  LIN P1, Y -40 + I*40 CONT       ; straight line, pass smoothly
+  PICK()
+ENDFOR
+BASE = 0
+HOME V 50
+
+DEF PICK()
+  LIN_REL Z -50, V 20             ; down 50 mm at 20 mm/s
+  GRIP TRUE                       ; close, power cut automatically afterwards
+  LIN_REL Z 50
+END
+```
+
+| Command | Use |
+|---|---|
+| `PTP` / `LIN` | Joint move / straight line. `LIN` only accepts X Y Z RX RY |
+| `PTP_REL` / `LIN_REL` | Move relative to the current position |
+| `V` | Speed. PTP 1~100 %, LIN 1~50 **mm/s**. The speed % at the top is applied on top |
+| `RX`, `RY` | Gripper roll, pitch (90 down, 0 horizontal). RY is found automatically if not written. The old forms A5 and P also work, P = -RY |
+| `CONT`, `CONT 20` | Do not stop; start turning 10 (or 20) early. mm for lines, degrees for joints. It still stops before a gripper action, wait or table move |
+| `BASE = {X, Y, Z, A}` | Work frame. Only translation and rotation about Z; gripper rotation is still A5 |
+| `TOOL = {Z 30}` | How many mm the tool tip is beyond the gripper tip. Length only |
+| `GRIP TRUE` / `FALSE` / `OFF` | Close / open / cut power now. Power is cut `GRIP_SEC` seconds after each action. If the direction is reversed, change `GRIP_REVERSE` in `config.py`; set `GRIP_HOLD` to True only if it cannot hold without power |
+| `TABLE X, Y` | Table XY (counts) |
+| `LOOP` ... `ENDLOOP` | Repeat until "Stop" is pressed. Put it at the end of the main program |
+| `FOR` `WHILE` `IF` `DEF` | Repeat n times, conditions, subprograms |
+
+- The program is checked as you type; a line with a problem turns red and the reason is shown below
+- Before running, the whole program is stepped through to check joint limits and whether the tip or tool goes below the table. **Other obstacles are not checked**
+- Programs cannot read sensors or cameras yet, so IF / WHILE can only use program variables
+- The arm cannot move in a straight line when fully stretched (A3 near 0). The home pose is stretched, so the first move after HOME must be a PTP
+- Joint ranges follow the factory specification and are `QMIN`, `QMAX` in `config.py`, the same in simulation and on the real arm
+
+| Axis | Factory spec | Program range |
+|---|---|---|
+| A1 | 300° total | -150 ~ 150 |
+| A2 | 130° total | -120 ~ 10 |
+| A3 | 90° total | -90 ~ 0 |
+| A4 | ±90° | -90 ~ 90 (0 = gripper in line with forearm) |
+| A5 | ±180° | -180 ~ 180 |
+
+**The factory only gives total angles. The split to each side follows [RM501_Pi](https://github.com/diegopenilla/RM501_Pi), which runs on a real RM-501.** The [koppi/rm501](https://github.com/koppi/rm501) simulator uses -120 ~ 180 for A1. On the real arm, approach each limit slowly at 5% the first time; if positive and negative are reversed, swap the numbers. The ranges do not account for the table, frame or camera cables.
+
+## Can the origin be lost?
+
+The encoders only count "how far from the zero point", and the count lives in the cRIO.
+
+| Situation | Origin |
+|---|---|
+| Normal moves, motor ON/OFF, E-stop | Kept |
+| Simulation, "Connect" scan, viewing cameras | Kept, the arm is not touched |
+| "Connect real", running `1_check_connection.py` | **Assume it is lost**; zero again after connecting |
+| cRIO power off or restart, switching to the table, running LabVIEW | **Lost** |
+| Slipping gears, gripper hitting something, loose encoder cable | May shift without the program noticing |
+
+"Not set" next to "Origin" means the arm has not been zeroed since the program started. Every time, align the marks first, then click "Origin" to zero.
+
+## Real machine
+
+**A. Preparation**
+
+Both FPGA files in this project target the **cRIO-9104** chassis. [NI dropped support for this chassis from May 2019](https://www.ni.com/pdf/manuals/375022k.html), while [Windows 11 is supported only from CompactRIO 2022 Q3](https://www.ni.com/en/shop/software-portfolio/ni-product-compatibility-for-microsoft-windows-11.html). There is no officially supported version that covers both. Even if the DLL loads on Windows 11, that does not prove the chassis can be reached.
+
+1. Prefer the PC that already controls this equipment. To rebuild an environment, check the controller model and software versions, then consider Windows 10 with [NI CompactRIO 18.5 (January 2019)](https://www.ni.com/pdf/manuals/375022j.html). [NI driver download page](https://www.ni.com/en/support/downloads/drivers/download.ni-compactrio.html)
+2. Run `python -m pip install nifpga`, then `python 1_check_connection.py --driver-only`. This only checks the local Python package and driver library; it does not connect or change encoder positions. If `NiFpga.dll` is missing, check the NI driver installation. The DLL does not come with the pip package.
+3. The PC must be on the cRIO's network; `ping 169.254.125.17` must answer
+4. **Stop any LabVIEW program running on the cRIO**; both cannot control it at once
+
+**B. Connection check (motor power off)**
+
+```
+python 1_check_connection.py
+```
+
+This loads the FPGA file, so the stored encoder positions are lost. Push each axis and check the angle changes.
+
+**C. First motion (someone's hand on the physical E-stop, nothing under the arm)**
+
+1. Align the arm to the origin marks. **Home pose: upper arm and forearm vertical, gripper horizontal pointing forward** (thesis figure 4.17). After zeroing it shows 0, 0, 0, -90, 0. Do not zero if the pose is different. To change the origin, edit `HOME_POSE` in `config.py`
+2. `python 2_control_panel.py`, press "Connect" → "Connect real"
+3. Click "Origin" to zero → switch on motor power → click "Motor" to turn it on. The arm should not move
+4. Speed 5%, step 1; press − and + once on each axis and check the direction and numbers
+5. Before finishing press "Home", support the arm, then turn the motor off
+
+**D. Writing your own program**: see `example_pick.py`
+
+```python
+from rm501.robot import Robot
+with Robot() as r:
+    r.override = 0.05           # 5% speed
+    r.enable()
+    r.move_xyz(0.32, 0, 0.10)   # metres
+```
+
+The motors are powered off when the `with` block ends, so move to a safe pose first.
+
+## Troubleshooting
+
+| Message | What to do |
+|---|---|
+| NiFpga.dll not found | The CompactRIO driver is not installed correctly, or Python is not 64-bit |
+| -63192 | Device not found. Check the name in NI MAX is RIO0; change `RESOURCE` in `config.py` |
+| -63038 | The driver versions on the PC and cRIO do not match |
+| cannot follow the command | Jammed, no motor power, a sensor was hit, or the direction is reversed |
+| "Sensor" shown | That axis's limit-switch signal is TRUE and the FPGA cuts the axis. **First find out whether it really is at its limit**; only set `IGNORE_SENSOR` if you are sure |
+| Not in position by 1~2° | Gravity. Set that axis's `KI` to 1.0 and increase slowly |
+
+## Safety
+
+- No jump when enabling, acceleration limits, joint limits, stop when an axis cannot follow
+- If the program crashes or is closed, a separate watchdog process cuts power within about 0.3 s
+- **Not covered: an unplugged network cable, or the PC freezing or losing power.** The FPGA then keeps the last motor output and the arm may keep moving. **Only a physical E-stop can stop it**
+
+## XY table
+
+**On the real machine the arm and table cannot move at the same time for now.** The cRIO holds one FPGA file at a time, and the arm and table are two files.
+
+- To move the table: send the arm home → turn the motor off → press "To table"
+- After switching back, the arm has forgotten its position and **must be aligned and zeroed again**
+- Turn on Servo On for the table servos first (S2~S6 on the wiring diagram are the table servo switches)
+- Units are counts. Once the scale is measured, enter it as `XY_COUNTS_PER_MM` in `config.py`, and the travel as `XY_LIMIT`
+- Kp is 0.01. **Do not increase it; parts may break**
+
+To move both together in one path, the XY `test.vi` must be pasted into the arm's `Untitled 2.vi` in LabVIEW 2016 or 2018 and compiled once. Replace `bitfiles/arm.lvbitx` with the new lvbitx; the program detects it and the switch button disappears.
+
+## Cameras
+
+The hand camera is a Basler acA1440-220uc (USB 3.0); the outside camera is an acA640-120gc (network cable). The cameras do not depend on the cRIO and can be used alone.
+
+1. Install Basler **pylon** (includes drivers) and plug the hand camera into a USB 3.0 port
+2. Connect the outside camera with a network cable and use pylon IP Configurator to put it on the same subnet as the PC's network card
+3. `python -m pip install pypylon numpy`
+4. **Close pylon Viewer and MATLAB**, then run `python 3_camera.py`
+
+You can view images, adjust exposure, focus and save photos (in `photos`). To grab one image in Python:
+
+```python
+import time
+from rm501 import camera
+cam = camera.Camera(camera.find()["hand"])   # "hand" on the arm, "out" outside
+while cam.frame is None and not cam.error:
+    time.sleep(0.05)
+image = cam.frame                            # numpy array, height x width x RGB
+cam.close()
+```
+
+## Lens calibration (ChArUco)
+
+1. Print page 1 of `charuco_A4.pdf`. **Choose "Actual size" or 100%, not "Fit to page"**. The board should be 144 mm wide × 96 mm high; if the width is not 144, enter "measured width ÷ 144 × 100" in the program's "Printed 100 mm ruler measures" box
+2. Glue it flat onto glass or acrylic
+3. `python -m pip install opencv-python numpy pypylon`, then run `python 4_calibrate.py`. Without a camera, press "No camera, practice"
+4. Focus first, lock the lens and close the aperture to F5.6 ~ F8. **Do not touch the focus or aperture rings after calibrating**; if you do, calibrate again
+5. Hold the board at different angles; a photo is taken automatically when it is still. Follow the on-screen hints and press "Calculate" after about 15 photos
+6. A mean error below 0.5 px is very good, below 1 is usable. Results are saved in `calib`
+
+This step finds the lens's own focal length and distortion. **The camera's position relative to the arm is the next step and is not done yet**: the gripper must touch the four corners of the board, which needs the arm working.
+
+## Tests
+
+```
+python tests/test_all.py
+```

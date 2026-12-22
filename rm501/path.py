@@ -42,6 +42,7 @@ ENDLOOP
 WHILE N > 0 ... ENDWHILE
 IF I == 2 THEN ... ELSE ... ENDIF      比較用 == <> > < >= <=，可用 AND OR NOT
 DEF PICK() ... END            副程式，寫 PICK() 呼叫"""
+from .lang import tr
 import ast
 import json
 import re
@@ -66,12 +67,63 @@ NAME = r"[A-Z_][A-Z0-9_]*"
 KEY = re.compile(r"(?<![\w.])(?:(A[1-5]|R[XYZ]|P|A|B|C)(?=[\s=:+\-(])|([XYZV])(?=[\s=:+\-(.\d]))(?!\s*(?:==|<>))")
 
 
+HELP_EN = """Path program: similar to KUKA KRL, one move per line. Angles in degrees, lengths in mm. Text after ; is a comment.
+
+[Moves]
+HOME                          Go home (upper arm and forearm vertical, gripper horizontal forward)
+PTP A1 -20, A2 -40            Joint move; axes not written stay where they are
+PTP X 320, Y 0, Z 100         Move the tip to a position; the route is not a straight line
+LIN X 320, Y 50, Z 100        Move the tip in a straight line; only X Y Z RX RY
+PTP_REL A1 10 / LIN_REL Z 50  Move relative to the current position
+  RY = gripper pitch: 0 horizontal, 90 down, -90 up. Found automatically if not written
+  RX = gripper roll, same as A5. RZ is set by X and Y; a 5-axis arm cannot set it alone
+  (the old form P also works, P = -RY)
+  V = speed: PTP 1~100 %, LIN 1~50 mm/s. e.g. LIN Z 50, V 30
+  CONT = do not stop, pass smoothly. e.g. LIN X 320 CONT, or CONT 20 (turn 20 mm early)
+The first move must be HOME, or a PTP with all of A1~A5, or all of X Y Z RX RY.
+
+[Frames]
+BASE = {X 300, Y 0, Z 20, A 30}  Work frame: later X Y Z are measured from here, A = rotation about Z
+TOOL = {Z 30}                    The tool is 30 mm longer than the tip (negative if shorter)
+BASE = 0 / TOOL = 0              Cancel
+
+[Other actions]
+TABLE X 500, Y -200           Table XY (counts)
+GRIP TRUE / GRIP FALSE        Close / open the gripper, power cut automatically afterwards
+GRIP OFF                      Cut gripper power now
+WAIT 1.5                      Wait (seconds)
+
+[Variables and points]
+N = 3
+H = 50 + N * 10
+P1 = {X 320, Y 0, Z 100, RX 0, RY 80}
+PTP P1                        Move to a point
+LIN P1, Z 50                  Use P1 but with Z = 50
+LIN X 300 + N * 20            Any number can be an expression
+
+[Logic]
+FOR I = 1 TO 3                Repeat, I = 1 2 3. STEP 2 can be added
+  ...
+ENDFOR
+LOOP                          Repeat forever until "Stop". Only at the end of the main program
+  ...
+ENDLOOP
+WHILE N > 0 ... ENDWHILE
+IF I == 2 THEN ... ELSE ... ENDIF      Compare with == <> > < >= <=, AND OR NOT allowed
+DEF PICK() ... END            Subprogram, call it with PICK()"""
+
+
+def help_text():
+    from .lang import LANG
+    return HELP_EN if LANG == "en" else __doc__
+
+
 class PathError(ValueError):
     line = None
 
 
 def _fail(n, e):
-    x = PathError("第 %d 行: %s" % (n, e))
+    x = PathError(tr("第 %d 行: %s") % (n, e))
     x.line = n
     return x
 
@@ -85,7 +137,7 @@ _CMP = {ast.Eq: lambda a, b: abs(a - b) < 1e-9, ast.NotEq: lambda a, b: abs(a - 
 def expr(s):
     """算式文字 -> 語法樹。只允許數字、變數、四則運算和比較。"""
     s = s.strip()
-    bad = PathError("看不懂「%s」，寫法像 A1 50 或 X 10，中間用逗號分開" % s)
+    bad = PathError(tr("看不懂「%s」，寫法像 A1 50 或 X 10，中間用逗號分開") % s)
     if not s or len(s) > 200 or re.search(r"(?<![A-Z_\d.])[\d.]+[A-Z_]", s) or re.search(r"[^\w\s.+\-*/()<>=!]", s, re.A):
         raise bad
     t = re.sub(r"(?<![\w.])0+(?=\d)", "", s).replace("<>", "!=")
@@ -110,9 +162,9 @@ def value(e, env):
         return float(e.value)
     if isinstance(e, ast.Name):
         if e.id not in env:
-            raise PathError("%s 還沒有設定" % e.id)
+            raise PathError(tr("%s 還沒有設定") % e.id)
         if isinstance(env[e.id], dict):
-            raise PathError("%s 是點位，不是數字" % e.id)
+            raise PathError(tr("%s 是點位，不是數字") % e.id)
         return env[e.id]
     if isinstance(e, ast.UnaryOp):
         v = value(e.operand, env)
@@ -128,10 +180,10 @@ def value(e, env):
         return float(ok)
     a, b = value(e.left, env), value(e.right, env)
     if isinstance(e.op, (ast.Div, ast.Mod)) and b == 0:
-        raise PathError("不能除以 0")
+        raise PathError(tr("不能除以 0"))
     r = _BIN[type(e.op)](a, b)
     if not isfinite(r) or abs(r) > 1e12:
-        raise PathError("算出來的數字太大")
+        raise PathError(tr("算出來的數字太大"))
     return r
 
 
@@ -142,28 +194,28 @@ def _pairs(s, allowed):
         s = s[1:-1].strip()
     ks = list(KEY.finditer(s))
     if not ks or s[:ks[0].start()].strip():
-        raise PathError("看不懂「%s」，寫法像 A1 50 或 X 10，中間用逗號分開" % (s[:ks[0].start()] if ks else s).strip())
+        raise PathError(tr("看不懂「%s」，寫法像 A1 50 或 X 10，中間用逗號分開") % (s[:ks[0].start()] if ks else s).strip())
     out = {}
     for i, m in enumerate(ks):
         k = m.group(1) or m.group(2)
         v = s[m.end():ks[i + 1].start() if i + 1 < len(ks) else len(s)].strip()
         v = re.sub(r"^[=:]", "", v[:-1] if v.endswith(",") and i + 1 < len(ks) else v)
         if k == "RZ":
-            raise PathError("RZ 由 X、Y 決定，五軸手臂不能單獨指定")
+            raise PathError(tr("RZ 由 X、Y 決定，五軸手臂不能單獨指定"))
         e, k = expr(v), {"RX": "A5", "RY": "P"}.get(k, k)
         if m.group(1) == "RY":                  # 內部用俯仰角 P，朝下是 -90；RY 朝下是 90
             e = ast.UnaryOp(ast.USub(), e)
         if k not in allowed:
-            raise PathError("這裡不能用 %s" % (m.group(1) or k))
+            raise PathError(tr("這裡不能用 %s") % (m.group(1) or k))
         if k in out:
-            raise PathError("%s 寫了兩次" % (m.group(1) or k))
+            raise PathError(tr("%s 寫了兩次") % (m.group(1) or k))
         out[k] = e
     return out
 
 
 # ---------- 文字 -> 語法 ----------
 def clean(s):
-    s = unicodedata.normalize("NFKC", s).replace("−", "-").replace("–", "-").replace("、", ",")   # 全形也可以
+    s = unicodedata.normalize("NFKC", s).replace(tr("−"), "-").replace("–", "-").replace(tr("、"), ",")   # 全形也可以
     return re.split(r";|//|#", s)[0].strip().upper()
 
 
@@ -173,23 +225,23 @@ def _move(op, rest):
     if m:
         c["cont"], rest = float(m.group(1) or 10), (" " + rest)[:m.start()].strip()
         if not 1 <= c["cont"] <= 100:
-            raise PathError("CONT 後面的數字要在 1 ~ 100")
+            raise PathError(tr("CONT 後面的數字要在 1 ~ 100"))
     m = re.match(r"(%s)\s*(?:,\s*|:\s*|$)" % NAME, rest)
     if m and (m.group(1) == "HOME" or m.group(1) not in WORDS and not re.fullmatch(r"[AXYZV]\d+", m.group(1))):
         if op.endswith("_REL") or op == "LIN" and m.group(1) == "HOME":
-            raise PathError("%s 後面不能用 %s" % (op, m.group(1)))
+            raise PathError(tr("%s 後面不能用 %s") % (op, m.group(1)))
         c["base"], rest = m.group(1), rest[m.end():]
         if not rest.strip() and m.group(0).rstrip().endswith((",", ":")):
-            raise PathError("逗號後面沒有東西")
+            raise PathError(tr("逗號後面沒有東西"))
     if rest.strip():
         c["v"] = _pairs(rest, JOINTS + CART + ("V",))
     v = [k for k in c["v"] if k != "V"]
     if not v and not c["base"]:
-        raise PathError("%s 後面要有 A1~A5 或 X Y Z，或點位名稱" % op)
+        raise PathError(tr("%s 後面要有 A1~A5 或 X Y Z，或點位名稱") % op)
     if op.startswith("LIN") and any(k in JOINTS[:4] for k in v):
-        raise PathError("LIN 只能用 X Y Z RX RY。A1~A4 請用 PTP")
+        raise PathError(tr("LIN 只能用 X Y Z RX RY。A1~A4 請用 PTP"))
     if any(k in v for k in CART) and any(k in v for k in JOINTS[:4]):
-        raise PathError("同一行有 X Y Z RX RY 時，不能再寫 A1~A4，它們會由座標算出來。請分成兩行")
+        raise PathError(tr("同一行有 X Y Z RX RY 時，不能再寫 A1~A4，它們會由座標算出來。請分成兩行"))
     return c
 
 
@@ -201,11 +253,11 @@ def statement(s):
         if k in ("BASE", "TOOL"):
             return dict(op=k, v={} if r.strip(" {}") in ("0", "$NULLFRAME") else _pairs(r, ("X", "Y", "Z", "A", "B", "C")))
         if k in WORDS or re.fullmatch(r"[AXYZV]\d+", k):
-            raise PathError("%s 是保留字，請換一個變數名稱" % k)
+            raise PathError(tr("%s 是保留字，請換一個變數名稱") % k)
         if r.startswith("{"):
             v = _pairs(r, JOINTS + CART)
             if any(x in v for x in CART) and any(x in v for x in JOINTS[:4]):
-                raise PathError("點位有 X Y Z RX RY 時，不能再寫 A1~A4")
+                raise PathError(tr("點位有 X Y Z RX RY 時，不能再寫 A1~A4"))
             return dict(op="POINT", name=k, v=v)
         return dict(op="LET", name=k, v=expr(r))
     m = re.match(r"(%s)\s*(.*)$" % NAME, s)
@@ -217,41 +269,41 @@ def statement(s):
     if op in ("DECL", "INT", "REAL", "BOOL"):
         return dict(op="NOP")
     if op in ("BASE", "TOOL"):
-        raise PathError("座標系寫成 BASE = {X 100, Y 0, Z 0}。要移動底板請改用 TABLE X 500" if op == "BASE" else "工具寫成 TOOL = {Z 30}")
+        raise PathError(tr("座標系寫成 BASE = {X 100, Y 0, Z 0}。要移動底板請改用 TABLE X 500") if op == "BASE" else tr("工具寫成 TOOL = {Z 30}"))
     if op == "TABLE":
         return dict(op=op, v=_pairs(r, ("X", "Y")))
     if op == "GRIP":
         v = {"TRUE": True, "FALSE": False, "OFF": None, "B": True, "A": False}      # A、B 是舊寫法
         r = r.lstrip("= ")
         if r not in v:
-            raise PathError("夾爪寫 GRIP TRUE (夾緊)、GRIP FALSE (打開) 或 GRIP OFF (斷電)")
+            raise PathError(tr("夾爪寫 GRIP TRUE (夾緊)、GRIP FALSE (打開) 或 GRIP OFF (斷電)"))
         return dict(op=op, close=v[r])
     if op == "WAIT":
         return dict(op=op, v=expr(re.sub(r"^SEC\b", "", r) or "?"))
     if op == "FOR":
         m = re.match(r"(%s)\s*=\s*(.+?)\s+TO\s+(.+?)(?:\s+STEP\s+(.+))?$" % NAME, r)
         if not m or m.group(1) in WORDS:
-            raise PathError("迴圈寫成 FOR I = 1 TO 3")
+            raise PathError(tr("迴圈寫成 FOR I = 1 TO 3"))
         return dict(op=op, name=m.group(1), a=expr(m.group(2)), b=expr(m.group(3)), c=expr(m.group(4) or "1"))
     if op == "WHILE":
         return dict(op=op, v=expr(r))
     if op == "IF":
         m = re.match(r"(.+?)\s*\bTHEN$", r)
         if not m:
-            raise PathError("條件寫成 IF I == 2 THEN")
+            raise PathError(tr("條件寫成 IF I == 2 THEN"))
         return dict(op=op, v=expr(m.group(1)))
     if op in ("ELSE", "ENDIF", "ENDFOR", "ENDWHILE", "ENDLOOP", "END") and not r:
         return dict(op=op)
     if op == "DEF":
         m = re.fullmatch(r"(%s)\s*\(\s*\)" % NAME, r)
         if not m or m.group(1) in WORDS:
-            raise PathError("副程式寫成 DEF PICK()，最後用 END 結束")
+            raise PathError(tr("副程式寫成 DEF PICK()，最後用 END 結束"))
         return dict(op=op, name=m.group(1))
     if op == "LOOP" and not r:
         return dict(op=op)
     if op and op not in WORDS and re.fullmatch(r"\(\s*\)", r):
         return dict(op="CALL", name=op)
-    raise PathError("看不懂這一行。動作要用 PTP、LIN、HOME、TABLE、GRIP 或 WAIT 開頭")
+    raise PathError(tr("看不懂這一行。動作要用 PTP、LIN、HOME、TABLE、GRIP 或 WAIT 開頭"))
 
 
 CLOSE = {"ENDFOR": "FOR", "ENDWHILE": "WHILE", "ENDIF": "IF", "ENDLOOP": "LOOP", "END": "DEF"}
@@ -270,23 +322,23 @@ def parse(text):
             c["line"], op = n, c["op"]
             if op == "DEF":
                 if stack:
-                    raise PathError("DEF 不能寫在別的 DEF、FOR 或 IF 裡面")
+                    raise PathError(tr("DEF 不能寫在別的 DEF、FOR 或 IF 裡面"))
                 if c["name"] in defs:
-                    raise PathError("副程式 %s 寫了兩次" % c["name"])
+                    raise PathError(tr("副程式 %s 寫了兩次") % c["name"])
                 c["body"] = defs[c["name"]] = []
             elif op in ("FOR", "WHILE", "IF", "LOOP"):
                 if op == "LOOP" and any(k[0]["op"] != "DEF" for k in stack):
-                    raise PathError("LOOP 只能放在主程式最外層，裡面的重複請用 FOR")
+                    raise PathError(tr("LOOP 只能放在主程式最外層，裡面的重複請用 FOR"))
                 c["body"], c["other"] = [], []
                 cur.append(c)
             elif op == "ELSE":
                 if not stack or stack[-1][0]["op"] != "IF" or stack[-1][0].get("has_else"):
-                    raise PathError("ELSE 沒有對應的 IF")
+                    raise PathError(tr("ELSE 沒有對應的 IF"))
                 stack[-1][0]["has_else"], cur = True, stack[-1][0]["other"]
                 continue
             elif op in CLOSE:
                 if not stack or stack[-1][0]["op"] != CLOSE[op]:
-                    raise PathError("%s 沒有對應的 %s" % (op, CLOSE[op]) + ("，裡面的 %s 還沒結束" % stack[-1][0]["op"] if stack else ""))
+                    raise PathError(tr("%s 沒有對應的 %s") % (op, CLOSE[op]) + (tr("，裡面的 %s 還沒結束") % stack[-1][0]["op"] if stack else ""))
                 cur = stack.pop()[1]
                 continue
             else:
@@ -299,11 +351,11 @@ def parse(text):
             raise _fail(n, e)
     if stack:
         c = stack[-1][0]
-        raise _fail(c["line"], "%s 沒有結束，少了 %s" % (c["op"], {v: k for k, v in CLOSE.items()}[c["op"]]))
+        raise _fail(c["line"], tr("%s 沒有結束，少了 %s") % (c["op"], {v: k for k, v in CLOSE.items()}[c["op"]]))
     if not main and defs:
         main = next(iter(defs.values()))        # KUKA 習慣把主程式也寫在 DEF 裡
     if not main:
-        raise PathError("程式是空的")
+        raise PathError(tr("程式是空的"))
     return main, defs
 
 
@@ -338,9 +390,9 @@ class Runner:
             self.count += 1
             try:
                 if self.loop:
-                    raise PathError("前面的 LOOP 會一直重複，這行不會執行到")
+                    raise PathError(tr("前面的 LOOP 會一直重複，這行不會執行到"))
                 if self.count > MAX_LOOPS or len(self.out) > MAX_MOVES:
-                    raise PathError("程式展開後太長，可能是迴圈停不下來")
+                    raise PathError(tr("程式展開後太長，可能是迴圈停不下來"))
                 self.one(c)
             except PathError as e:
                 raise e if e.line else _fail(c["line"], e)
@@ -356,46 +408,46 @@ class Runner:
         elif op == "FOR":
             i, end, d = val(c["a"]), val(c["b"]), val(c["c"])
             if d == 0:
-                raise PathError("STEP 不能是 0")
+                raise PathError(tr("STEP 不能是 0"))
             while i <= end + 1e-9 if d > 0 else i >= end - 1e-9:
                 self.env[c["name"]] = i
                 self.count += 1
                 self.block(c["body"])
                 if self.count > MAX_LOOPS:
-                    raise PathError("迴圈次數太多")
+                    raise PathError(tr("迴圈次數太多"))
                 i += d
         elif op == "WHILE":
             while val(c["v"]):
                 self.count += 1
                 if self.count > MAX_LOOPS:
-                    raise PathError("迴圈停不下來，裡面要改變條件的變數")
+                    raise PathError(tr("迴圈停不下來，裡面要改變條件的變數"))
                 self.block(c["body"])
         elif op == "LOOP":
             if self.depth:
-                raise PathError("LOOP 只能放在主程式，不能放在副程式")
+                raise PathError(tr("LOOP 只能放在主程式，不能放在副程式"))
             self.loop = c
         elif op == "IF":
             self.block(c["body"] if val(c["v"]) else c["other"])
         elif op == "CALL":
             if c["name"] not in self.defs:
-                raise PathError("找不到副程式 %s" % c["name"])
+                raise PathError(tr("找不到副程式 %s") % c["name"])
             if self.depth >= 10:
-                raise PathError("副程式呼叫太多層")
+                raise PathError(tr("副程式呼叫太多層"))
             self.depth += 1
             self.block(self.defs[c["name"]])
             self.depth -= 1
         elif op == "BASE":
             v = {k: val(e) for k, e in c["v"].items()}
             if v.get("B") or v.get("C"):
-                raise PathError("五軸手臂的 BASE 只能繞 Z 軸轉 (A)，B 和 C 要是 0")
+                raise PathError(tr("五軸手臂的 BASE 只能繞 Z 軸轉 (A)，B 和 C 要是 0"))
             self.base = tuple(v.get(k, 0.0) / 1000 for k in "XYZ") + (v.get("A", 0.0),)
             self.add(c, "set")
         elif op == "TOOL":
             v = {k: val(e) for k, e in c["v"].items()}
             if any(v.get(k) for k in "XYABC"):
-                raise PathError("TOOL 目前只支援長度，寫成 TOOL = {Z 30}")
+                raise PathError(tr("TOOL 目前只支援長度，寫成 TOOL = {Z 30}"))
             if not -100 <= v.get("Z", 0) <= 200:
-                raise PathError("TOOL 長度要在 -100 ~ 200 mm")
+                raise PathError(tr("TOOL 長度要在 -100 ~ 200 mm"))
             self.tool = v.get("Z", 0.0) / 1000
             self.add(c, "set")
         elif op == "TABLE":
@@ -407,7 +459,7 @@ class Runner:
         elif op == "WAIT":
             t = val(c["v"])
             if not 0 <= t <= 600:
-                raise PathError("等待時間寫 0 ~ 600 秒，例如 WAIT 1.5")
+                raise PathError(tr("等待時間寫 0 ~ 600 秒，例如 WAIT 1.5"))
             self.add(c, "wait", sec=t)
         else:
             self.move(c, val)
@@ -423,18 +475,18 @@ class Runner:
         elif c["base"]:
             v = self.env.get(c["base"])
             if not isinstance(v, dict):
-                raise PathError("點位 %s 還沒有設定，先寫 %s = {X 320, Y 0, Z 100}" % (c["base"], c["base"]))
+                raise PathError(tr("點位 %s 還沒有設定，先寫 %s = {X 320, Y 0, Z 100}") % (c["base"], c["base"]))
         v = dict(v, **{k: val(e) for k, e in c["v"].items()})
         if any(k in v for k in CART) and any(k in v for k in JOINTS[:4]):
-            raise PathError("點位是關節角度，後面不能再加 X Y Z RX RY")
+            raise PathError(tr("點位是關節角度，後面不能再加 X Y Z RX RY"))
         if lin and any(k in v for k in JOINTS[:4]):
-            raise PathError("LIN 只能用 X Y Z 的點位。關節角度的點位請用 PTP")
+            raise PathError(tr("LIN 只能用 X Y Z 的點位。關節角度的點位請用 PTP"))
         hi = LIN_MAX if lin else 100
         speed = v.pop("V", hi)
         if not 1 <= speed <= hi:
-            raise PathError("V 要在 1 ~ %g (%s)" % (hi, "LIN 是 mm/s" if lin else "PTP 是 %"))
+            raise PathError(tr("V 要在 1 ~ %g (%s)") % (hi, tr("LIN 是 mm/s") if lin else tr("PTP 是 %")))
         if self.first and (rel or lin or not (all(k in v for k in JOINTS) or all(k in v for k in CART + ("A5",)))):
-            raise PathError("第一個移動必須是 HOME，或寫滿 A1~A5 (或 X Y Z RX RY) 的 PTP")
+            raise PathError(tr("第一個移動必須是 HOME，或寫滿 A1~A5 (或 X Y Z RX RY) 的 PTP"))
         self.first = False
         x, y, z, p = fk(q, self.tool)
         x, y, z = to_base(x, y, z, self.base)
@@ -482,7 +534,7 @@ def _round(r):
     r.block(c["body"])
     r.loop = c
     if not any(s["type"] in ("move", "lin", "xy", "grip", "wait") for s in r.out):
-        raise _fail(c["line"], "LOOP 裡面沒有任何動作")
+        raise _fail(c["line"], tr("LOOP 裡面沒有任何動作"))
     return _tracks(r.out)
 
 
@@ -495,7 +547,7 @@ def start(prog, q, xy=(0, 0)):
     r = Runner(prog[1], q, xy)
     r.block(prog[0])
     if not r.loop and not any(s["type"] != "set" for s in r.out):
-        raise PathError("程式裡沒有任何動作")
+        raise PathError(tr("程式裡沒有任何動作"))
     return r, _tracks(r.out)
 
 
@@ -550,7 +602,7 @@ def load(name):
         with open(name, encoding="utf-8-sig") as f:
             t = f.read()
     except UnicodeDecodeError:
-        raise PathError("不是文字檔，或編碼不是 UTF-8")
+        raise PathError(tr("不是文字檔，或編碼不是 UTF-8"))
     if not t.lstrip().startswith("{"):
         return t
     try:
@@ -566,23 +618,23 @@ def load(name):
                 out.append("WAIT " + _n(s["sec"], 2))
         return "\n".join(out) + "\n"
     except (ValueError, KeyError, TypeError, IndexError) as e:
-        raise PathError("不是有效的路徑檔: %s" % e)
+        raise PathError(tr("不是有效的路徑檔: %s") % e)
 
 
 # ---------- 執行 ----------
 def run(robot, text, stop, on_line=lambda line, n: None):
     """依序執行。stop 是 threading.Event，設定後會減速停住。算完、檢查完才開始動。on_line(行號, 第幾圈)。"""
     if not robot.enabled:
-        raise PathError(robot.fault or "請先啟用馬達")
+        raise PathError(robot.fault or tr("請先啟用馬達"))
     prog = parse(text)
     r, first = start(prog, robot.command(), robot.xy.pos() if robot.xy else [0, 0])
 
     def usable(steps):
         if any(s["type"] == "xy" for s in steps):
             if robot.xy is None:
-                raise PathError("目前的 FPGA 檔不含底板，手臂和底板要合併編譯後才能放在同一個程式")
+                raise PathError(tr("目前的 FPGA 檔不含底板，手臂和底板要合併編譯後才能放在同一個程式"))
             if not robot.xy.homed:
-                raise PathError("底板還沒歸零")
+                raise PathError(tr("底板還沒歸零"))
         return steps
 
     def rounds():
@@ -603,9 +655,9 @@ def run(robot, text, stop, on_line=lambda line, n: None):
     def alive():
         if stop.is_set():
             robot.stop()
-            raise PathError("路徑已中止")
+            raise PathError(tr("路徑已中止"))
         if not robot.enabled:
-            raise PathError(robot.fault or "馬達已停用，路徑中止")
+            raise PathError(robot.fault or tr("馬達已停用，路徑中止"))
 
     for n, steps in enumerate(rounds()):
         for s in steps:

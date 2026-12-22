@@ -1,5 +1,6 @@
 """在 3D 圖裡加上兩台相機：照到的範圍，以及從相機看出去的模擬畫面 (也可以換成真相機的畫面)。
    相機位置在 config.py 的 CAMERAS，量過再改。模擬畫面只有幾何，沒有變形和模糊。"""
+from .lang import tr
 import tkinter as tk
 from math import cos, radians, sin
 from . import config as C
@@ -52,13 +53,13 @@ def describe(role, q, xy):
     """(文字, 正常嗎)"""
     pts = hit(role, q, xy)
     if not pts:
-        return "沒有照到桌面", False
+        return tr("沒有照到桌面"), False
     p = pose(role, q, xy)[0]
     far = lambda a, b: sum((m - n) ** 2 for m, n in zip(a, b)) ** .5 * 100
     d = far(p, pts[0])
-    t = "距離 %.0f cm　看到 %.1f x %.1f cm" % (d, far(pts[1], pts[2]), far(pts[2], pts[3]))
+    t = tr("距離 %.0f cm　看到 %.1f x %.1f cm") % (d, far(pts[1], pts[2]), far(pts[2], pts[3]))
     if d < C.CAMERAS[role]["near"] / 10:
-        return t + "\n太近，會模糊 (最近 %.0f cm)" % (C.CAMERAS[role]["near"] / 10), False
+        return t + tr("\n太近，會模糊 (最近 %.0f cm)") % (C.CAMERAS[role]["near"] / 10), False
     return t, True
 
 

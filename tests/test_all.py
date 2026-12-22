@@ -277,4 +277,18 @@ else:
         cam.n, cam.t0 = -1, time.monotonic() - n * 1.2 - .1; cam.step(); v = cal.look(cam.frame)
         if cal.why_not(v) is None: cal.add(v)
     cal.solve(); ok("校正焦距誤差 < 0.5%", abs(cal.K[0, 0] / cam.K[0, 0] - 1) < .005 and cal.result["error_px"] < .3, cal.result["error_px"])
+# --- 英文翻譯：每一句顯示的中文都要有英文 ---
+import ast as _ast, glob as _glob, json as _json, re as _re
+_en = _json.load(open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "rm501", "lang_en.json"), encoding="utf-8"))
+_miss, _fmt = [], []
+for _f in _glob.glob(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "*.py")) + _glob.glob(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "rm501", "*.py")):
+    for _n in _ast.walk(_ast.parse(open(_f, encoding="utf-8").read())):
+        if isinstance(_n, _ast.Call) and getattr(_n.func, "id", "") == "tr" and _n.args and isinstance(_n.args[0], _ast.Constant):
+            _k = _n.args[0].value
+            if _re.search(r"[\u4e00-\u9fff]", _k) and _k not in _en:
+                _miss.append(_k)
+            elif _k in _en and _re.findall(r"%[-+ #0-9.]*[a-zA-Z]", _k.replace("%%", "")) != _re.findall(r"%[-+ #0-9.]*[a-zA-Z]", _en[_k].replace("%%", "")) and "5%" not in _k:
+                _fmt.append(_k)
+ok("每句中文都有英文", not _miss, _miss[:3])
+ok("英文的 %s %d 和中文一致", not _fmt, _fmt[:3])
 print("\n失敗 %d 項" % bad); sys.exit(bad > 0)

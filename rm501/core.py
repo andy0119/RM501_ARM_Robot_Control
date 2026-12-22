@@ -1,4 +1,5 @@
 """控制核心：編碼器換算、梯形速度規劃、PI、保護。不碰硬體，方便測試。"""
+from .lang import tr
 from math import sqrt
 from . import config as C
 
@@ -60,8 +61,8 @@ class Core:
             self._axes(tgt, go, s, dt)
         for i in range(5):
             if abs(self.ref[i] - fb[i]) > C.FOLLOW_ERR[i]:
-                self.fault = ("第 %d 軸跟不上命令 (差 %.1f 度)。可能卡住、碰到感測器、"
-                              "方向接反或編碼器斷線" % (i + 1, self.ref[i] - fb[i]))
+                self.fault = (tr("第 %d 軸跟不上命令 (差 %.1f 度)。可能卡住、碰到感測器、"
+                              "方向接反或編碼器斷線") % (i + 1, self.ref[i] - fb[i]))
         if self.fault:
             self.sync(fb)
             return fb, [0] * 5

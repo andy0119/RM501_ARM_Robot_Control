@@ -1,5 +1,6 @@
 """ChArUco 校正：找角點、在畫面上標註、算出鏡頭的焦距和變形。需要: pip install opencv-python numpy
    板子是 charuco_A4.pdf 印出來的，兩種大小程式會自己分辨。"""
+from .lang import tr
 import json
 import os
 import time
@@ -11,14 +12,14 @@ from . import config as C
 FOLDER = os.path.join(C._HERE, "calib")
 _D = cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_250)
 # 名稱: (格數 橫, 直, 一格 mm, 第一個標記的編號)
-SIZES = {"小格 6 mm": (24, 16, 6.0, 0), "大格 20 mm": (12, 8, 20.0, 192)}
+SIZES = {tr("小格 6 mm"): (24, 16, 6.0, 0), tr("大格 20 mm"): (12, 8, 20.0, 192)}
 BOARDS = {k: cv2.aruco.CharucoBoard((w, h), s, s * .75, _D, np.arange(a, a + w * h // 2)) for k, (w, h, s, a) in SIZES.items()}
 _P = cv2.aruco.DetectorParameters()
 _P.cornerRefinementMethod = cv2.aruco.CORNER_REFINE_SUBPIX
 _FIND = {k: cv2.aruco.CharucoDetector(b, detectorParams=_P) for k, b in BOARDS.items()}
 MIN = 12                                    # 一張至少要看到幾個角點
 TILT = 15.0                                 # 斜多少度以上才算「有斜」
-NEED = (("flat", "正對鏡頭", 3), ("left", "畫面左邊靠近鏡頭", 3), ("right", "畫面右邊靠近鏡頭", 3), ("top", "畫面上面靠近鏡頭", 3), ("bottom", "畫面下面靠近鏡頭", 3))
+NEED = (("flat", tr("正對鏡頭"), 3), ("left", tr("畫面左邊靠近鏡頭"), 3), ("right", tr("畫面右邊靠近鏡頭"), 3), ("top", tr("畫面上面靠近鏡頭"), 3), ("bottom", tr("畫面下面靠近鏡頭"), 3))
 GOOD, OKAY = 0.5, 1.0                       # 平均誤差 (像素) 的標準
 
 
@@ -97,19 +98,19 @@ class Calibrator:
     def why_not(self, s):
         """這張為什麼不收。可以收就回傳 None。"""
         if s is None:
-            return "看不到板子"
+            return tr("看不到板子")
         if self.views and self.views[0].board != s.board:
-            return "換了不同的板子，請先按「重來」"
+            return tr("換了不同的板子，請先按「重來」")
         if len(s.ids) < MIN:
-            return "看到的角點太少，再靠近或對焦"
+            return tr("看到的角點太少，再靠近或對焦")
         w, h = self.size
         if np.ptp(s.pts[:, 0]) < .25 * w or np.ptp(s.pts[:, 1]) < .25 * h:
-            return "板子在畫面裡太小，靠近一點"
+            return tr("板子在畫面裡太小，靠近一點")
         c = s.pts.mean(0)
         for v in self.views:
             d = v.pts.mean(0) - c
             if hypot(v.nx - s.nx, v.ny - s.ny) < 6 and hypot(d[0] / w, d[1] / h) < .12 and abs(v.dist() / s.dist() - 1) < .1:
-                return "和拍過的太像，換個角度或位置"
+                return tr("和拍過的太像，換個角度或位置")
         return None
 
     def add(self, s):
@@ -144,9 +145,9 @@ class Calibrator:
     def solve(self):
         """算內部參數。誤差特別大的照片會自動丟掉。"""
         if len(self.views) < 8:
-            raise ValueError("至少要 8 張，建議 15 張以上")
+            raise ValueError(tr("至少要 8 張，建議 15 張以上"))
         if sum(v.kind() != "flat" for v in self.views) < 4:
-            raise ValueError("斜的照片太少，焦距會算不準。請把板子斜 20 ~ 40 度再拍幾張")
+            raise ValueError(tr("斜的照片太少，焦距會算不準。請把板子斜 20 ~ 40 度再拍幾張"))
         use, best = list(self.views), None
         guess = [self.K0]
         try:
@@ -161,7 +162,7 @@ class Calibrator:
             if np.isfinite(r[0]) and r[1][0, 0] > 0 and (best is None or r[0] < best[0]):
                 best = r
         if best is None:
-            raise ValueError("算不出來，請重拍")
+            raise ValueError(tr("算不出來，請重拍"))
         keep = [v for v, e in zip(use, best[4]) if e <= max(.3, 2.5 * np.median(best[4]))]
         dropped = len(use) - len(keep)
         if dropped and len(keep) >= 8:
@@ -237,7 +238,7 @@ class FakeCamera:
 
     def __init__(self, role, seed=1, focal=None, k1=-.12):
         c = C.CAMERAS[role]
-        self.model, self.error, self.fps, self.count, self.frame = "模擬相機", None, 10.0, 0, None
+        self.model, self.error, self.fps, self.count, self.frame = tr("模擬相機"), None, 10.0, 0, None
         self.w, self.h = c["pixels"]
         f = focal or c["lens"] * 1020 / c["um"]                     # 故意和標示差 2%，看算不算得出來
         self.K, self.dist = np.array([[f, 0, (self.w - 1) / 2], [0, f, (self.h - 1) / 2], [0, 0, 1.0]]), np.array([k1, 0, 0, 0, 0.0])

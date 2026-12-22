@@ -1,4 +1,5 @@
 """軌跡：直線、以及幾段路線圓滑接在一起 (CONT)。先算出一串關節角度，再安排不超過各軸能力的速度。"""
+from .lang import tr
 from math import ceil, sqrt
 from . import config as C
 from .kinematics import Unreachable, _solve, check_limits, fk, lowest
@@ -65,7 +66,7 @@ class Track:
             if len(segs) > 1:
                 check_limits(q)
                 if lowest(q, max(g.tool for g in segs)) < low0 - 1e-6:
-                    raise Unreachable("圓滑通過時會低於桌面，請拿掉 CONT 或把數字改小")
+                    raise Unreachable(tr("圓滑通過時會低於桌面，請拿掉 CONT 或把數字改小"))
             self.qs.append(q)
             acc.append(pieces[k][3])
         D = [[(b - a) / h for a, b in zip(self.qs[j], self.qs[j + 1])] for j in range(n)]

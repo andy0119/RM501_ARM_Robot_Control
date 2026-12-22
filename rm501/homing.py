@@ -18,7 +18,11 @@ BACK = 3.0                  # 碰到後退開幾度
 FAST, SLOW = 2.0, 0.5       # 第一次、之後碰感測器的速度 (度/秒)
 TRAVEL = 0.2                # 其他移動最快的速度比例 (真機)
 QUICK, QUICK_TRAVEL = 5.0, 0.4      # 感測器位置記住之後，第一次碰和其他移動改用的速度
-ROLL, ROLL_SPEED, GAP = 120.0, 7.0, 1.0     # A5 自轉找開關：左右各幾度、幾度/秒、A4 停在離開關觸發點幾度的上方
+# A5 沒有自己的極限開關，但轉到某個角度時 4 號開關會早約 0.7 度觸發 (真機量到)。
+# 所以把 A4 放在 4 號觸發點上方一點點，左右掃過去，取觸發範圍的中間當作 A5 的位置
+ROLL, ROLL_SPEED = 40.0, 4.0            # 左右各掃幾度、幾度/秒
+HEIGHTS = (0.9, 0.75, 0.6, 0.45, 0.3)   # A4 命令在 4 號觸發點上方幾度，由高往低試
+WIDE, SAME = 15.0, 2.0                  # 觸發範圍最寬幾度、左右兩次的中間點最多差幾度
 WRIST = 3.0                 # 手腕摩擦大，第一次碰最快幾度/秒，太快會跟不上而斷電 (真機遇過)
 AGREE = 0.5                 # 兩次慢碰的位置最多差幾度
 
@@ -59,7 +63,7 @@ def load():
         raise HomingError(tr("homing.json 讀不懂：%s") % e)
     try:
         for k, e in data.items():
-            if (k not in ("1", "2", "3", "4", "5") and (k, e["coord"]) != ("A5", "A5")) or int(e.get("sensor", 4)) not in (4, 5) or e["coord"] not in UNIT or e["dir"] not in (1, -1) or len(e["pose"]) != 5:
+            if (k not in ("1", "2", "3", "4", "5") and (k, e["coord"]) != ("A5", "A5")) or (k == "A5" and not e.get("rough") and not 0 < float(e["height"]) < 2) or e["coord"] not in UNIT or e["dir"] not in (1, -1) or len(e["pose"]) != 5:
                 raise ValueError(k)
             float(e["angle"]), [float(v) for v in e["pose"]]
     except (KeyError, TypeError, ValueError, AttributeError) as e:
@@ -95,8 +99,8 @@ class Homing:
         self.r, self.table, self.stopped, self.say, self.real = robot, table, stopped, say, real
         self.fast, self.travel = FAST, TRAVEL
 
-    def _go(self, q, speed, watch=None):
-        """走到 q。watch = 感測器 (0~4)，觸發就停並回傳那時的編碼器，沒觸發回傳 None。"""
+    def _go(self, q, speed, watch=None, trace=None):
+        """走到 q。trace = 清單，沿路記下 (A5, 4 號開關)。watch = 感測器 (0~4)，觸發就停並回傳那時的編碼器，沒觸發回傳 None。"""
         r = self.r
         with r._lock:
             if not r.enabled:
@@ -119,6 +123,9 @@ class Homing:
                 if self.stopped() or not r.go:
                     raise HomingError(tr("已停止"))
                 still = 0 if r.core.moving else still + 1
+                if trace is not None:
+                    a, on, b = r.hw.read(), r.hw.sensors()[3], r.hw.read()
+                    trace.append(((coords(a)["A5"] + coords(b)["A5"]) / 2, on))
         return None
 
     def _travel(self, q):
@@ -167,27 +174,41 @@ class Homing:
             r.shift([u * err for u in UNIT[name]])
         return name, err
 
-    def _roll(self):
-        """A5 慢慢自轉，左右各 ROLL 度，看 4、5 號開關哪個會觸發。回傳概略的觸發資料，都沒碰到回傳 None。"""
-        r, low = self.r, [e["angle"] for e in self.table.values() if e["coord"] == "A4"]
-        up = [0.0, 0.0, 0.0, max(low) + GAP if low else C.HOME_POSE[3], 0.0]       # 開關和 A4 裝在同一處，要夠低才碰得到
-        self._travel(up)
-        for i in (3, 4):
-            if self._pressed(i):
-                raise HomingError(tr("感測器 %d 在不該觸發的地方觸發。原點可能差太多，或感測器有問題") % (i + 1))
-        for d in (1, -1):
-            r.any = True
-            try:
-                hit = self._go(up[:4] + [d * ROLL], ROLL_SPEED / C.VMAX[4], 3)
-            finally:
-                r.any = False
-            if hit:
-                self._remove(3, True)
-                self._remove(4, True)
-                a = coords(hit)["A5"]
-                self._go(up[:4] + [a - d * BACK], ROLL_SPEED / C.VMAX[4])
-                return dict(coord="A5", sensor=r.by + 1, dir=d, angle=a, pose=up[:4] + [a], rough=True)
-        self._go(up, ROLL_SPEED / C.VMAX[4])
+    def _sweep(self, a4, mid):
+        """A4 停在 a4，A5 左右各掃一次。回傳 (觸發範圍的中間, 要不要再低一點)；太寬或左右不一致時中間是 None。"""
+        ends, got = [max(-ROLL * 1.5, mid - ROLL), min(ROLL * 1.5, mid + ROLL)], []
+        self._go([0.0, 0.0, 0.0, a4, ends[1]], ROLL_SPEED / C.VMAX[4])
+        for e in ends:
+            t = []
+            self._go([0.0, 0.0, 0.0, a4, e], ROLL_SPEED / C.VMAX[4], trace=t)
+            got.append([a for a, on in t if on])
+        if any(len(g) < 3 for g in got):
+            return None, True
+        c = [(min(g) + max(g)) / 2 for g in got]
+        wide = max(max(g) - min(g) for g in got) > WIDE
+        return (None, False) if wide or abs(c[0] - c[1]) > SAME else (sum(c) / 2, False)
+
+    def _roll(self, e, learn):
+        """用 4 號開關找 A5。A4 必須剛用 4 號開關校正過。learn：試不同高度並記住。找不到回傳 None (learn) 或中止。"""
+        top = next((x["angle"] for x in self.table.values() if x["coord"] == "A4" and x is self.table.get("4")), None)
+        if top is None:
+            raise HomingError(tr("A5 要先有 4 號開關的資料"))
+        self._remove(3, True)           # 沿路會碰到開關，不能讓 FPGA 切斷馬達。A4 停在觸發點上方，不會往下頂
+        self._remove(4, True)
+        mid = None
+        for h in HEIGHTS if learn else (e["height"],):
+            mid, more = self._sweep(top + h, 0.0 if learn else e["angle"])
+            if mid is not None or not more:
+                break
+        self._go(C.HOME_POSE, ROLL_SPEED / C.VMAX[4])
+        self._remove(3, False)
+        self._remove(4, False)
+        if learn:
+            return None if mid is None else dict(coord="A5", sensor=4, dir=1, height=h, angle=round(mid, 3), pose=[0.0, 0.0, 0.0, round(top + h, 2), round(mid, 2)])
+        if mid is None:
+            raise HomingError(tr("A5 自轉時 4 號開關的觸發位置不清楚，校正中止"))
+        self.r.shift([0.0, 0.0, 0.0, 0.0, e["angle"] - mid])
+        return "A5", e["angle"] - mid
 
     def run(self, learn=False):
         """回傳 [(感測器編號, 角度名稱, 修正了幾度)]。結束時手臂在原點姿勢，馬達開著。
@@ -199,23 +220,30 @@ class Homing:
             self._travel(C.HOME_POSE)
             for k in sorted(self.table):
                 rough = learn and bool(self.table[k].get("rough"))
-                if learn and not rough:
+                need = k == "4" and self.table.get("A5", {}).get("rough")      # 找 A5 之前，A4 要先用 4 號開關校準
+                if learn and not rough and not need:
                     continue            # 量過的不用重跑
                 # 位置已在真機上量過才加快。最後兩次慢碰不變，準度才不會變差
                 self.fast, self.travel = (FAST, TRAVEL) if rough else (QUICK, QUICK_TRAVEL)
                 if k in ("4", "5", "A5"):
                     self.fast = min(self.fast, WRIST)
-                if k == "A5" and rough:
+                if k == "A5":
                     self.say(tr("自動校正：A5 自轉找開關"))
-                    self.table[k] = self._roll()
-                    if not self.table[k]:               # 轉過了沒有開關，之後不再找
+                    e = self._roll(self.table[k], rough)
+                    if not rough:
+                        res.append((k, *e))
+                        self._travel(C.HOME_POSE)
+                    elif e:
+                        self.table[k] = e
+                        save({k: e})
+                        res.append((k, "A5", e["angle"]))
+                    else:                               # 找過了沒有，之後不再找
                         del self.table[k]
                         forget(k)
-                        self._travel(C.HOME_POSE)
-                        continue
+                    continue
                 self.say(tr("自動校正：感測器 %s") % k)
-                i = int(self.table[k].get("sensor", k)) - 1
-                res.append((int(k) if k.isdigit() else k, *self._axis(i, self.table[k], rough)))
+                i = int(k) - 1
+                res.append((int(k), *self._axis(i, self.table[k], rough)))
                 if learn:
                     save({k: self.table[k]})        # 量到一個就存一個
                 self._travel(C.HOME_POSE)

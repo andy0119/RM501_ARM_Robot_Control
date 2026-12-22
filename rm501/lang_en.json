@@ -474,5 +474,7 @@
  "\n4. 夾爪會自轉，左右各 %.0f 度找開關。相機線和夾爪線夠長、不會纏到": "\n4. The gripper rolls %.0f degrees each way to find a switch. Camera and gripper cables are long enough and will not tangle",
  "  A5 沒有碰到開關，只能手動對準": "  A5 found no switch; align it by hand",
  "自動校正：A5 自轉找開關": "Auto cal: rolling A5 to find a switch",
+ "A5 要先有 4 號開關的資料": "A5 needs switch 4 to be measured first",
+ "A5 自轉時 4 號開關的觸發位置不清楚，校正中止": "Switch 4 did not trigger clearly while rolling A5, calibration stopped",
  "自動校正中": "Auto calibrating"
 }

@@ -7,6 +7,7 @@ GOOD = 0.5          # 每次觸發的位置差小於這個值才算穩定 (度)
 COARSE = 0.5        # 兩次讀取之間移動超過這個角度，位置就不準 (度)
 TIMES = 3           # 同一個地方至少要觸發幾次
 MOVED = 5.0         # 動過這麼多才拿來判斷 (度)
+PUSH = 0.3          # 兩次觸發之間至少要動過這麼多，才算真的推過去 (度)
 BOUNCE = (0.1, 0.5) # 剛放開 0.1 秒內、0.5 度內又觸發，算接點彈跳
 
 
@@ -29,12 +30,16 @@ class Recorder:
         self.lo, self.hi, self.dir, self.anchor = {}, {}, {}, {}
         self.first, self.fell = None, [None] * 5
         self.n, self.t0 = 0, 0.0
+        self.seg = [{} for _ in range(5)]      # 每個感測器上次變化之後，各角度走過的範圍
 
     def add(self, t, enc, sensors):
         """放進一次讀數，回傳這次新的事件。"""
         c, new = coords(enc), []
         for k, v in c.items():
             self.lo[k], self.hi[k] = min(v, self.lo.get(k, v)), max(v, self.hi.get(k, v))
+            for s in self.seg:
+                a, b = s.get(k, (v, v))
+                s[k] = (min(a, v), max(b, v))
             a = self.anchor.setdefault(k, v)
             if abs(v - a) >= 0.1:
                 self.dir[k], self.anchor[k] = (1 if v > a else -1), v
@@ -47,11 +52,12 @@ class Recorder:
                     continue
                 pos = {k: (c[k] + c0[k]) / 2 for k in c}
                 ks = names(i)
-                f = self.fell[i]
-                bounce = bool(sensors[i] and f and t - f[0] < BOUNCE[0]
-                              and all(abs(pos[k] - f[1][k]) < BOUNCE[1] for k in ks))
+                f, went = self.fell[i], {k: b - a for k, (a, b) in self.seg[i].items()}
+                self.seg[i] = {k: (v, v) for k, v in c.items()}
+                bounce = bool(sensors[i] and f and (max(went[k] for k in ks) < PUSH or t - f[0] < BOUNCE[0]
+                              and all(abs(pos[k] - f[1][k]) < BOUNCE[1] for k in ks)))
                 self.bounces[i] += bounce
-                e = dict(t=t - self.t0, sensor=i + 1, on=bool(sensors[i]), pos=pos, enc=list(enc), bounce=bounce,
+                e = dict(t=t - self.t0, sensor=i + 1, on=bool(sensors[i]), pos=pos, enc=list(enc), bounce=bounce, went=went,
                          dir={k: self.dir.get(k, 0) for k in c}, gap=max(abs(c[k] - c0[k]) for k in ks))
                 if not sensors[i]:
                     self.fell[i] = (t, pos)
@@ -94,6 +100,8 @@ class Recorder:
             return "never", tr("推動過但沒有觸發。可能還沒推到、沒接線，或感測器沒有電"), None, []
         if not ks:
             return "still", tr("有觸發，但這一軸幾乎沒有推動，無法判斷位置"), None, []
+        # 觸發前沒有動的角度，數字當然每次都一樣，不能算穩定
+        ks = [k for k in ks if all(e["went"][k] >= PUSH for e in ons)] or ks
         # 差動機構：真正帶動感測器的角度，觸發位置最集中
         spread = lambda g: max(max(v) - min(v) for _, v in g)
         g, k = min(((self.groups(i, k), k) for k in ks), key=lambda x: (len(x[0]), spread(x[0])))

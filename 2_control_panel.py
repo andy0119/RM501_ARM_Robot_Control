@@ -792,21 +792,27 @@ class Pendant:
             table = homing.DEMO if self.sim else homing.load()
             if not table:
                 raise RuntimeError(tr("還沒有感測器資料，請先執行 5_sensor_test.py"))
-            rough = not self.r.enabled
+            learn = any(e.get("rough") for e in table.values())      # 感測器位置還是概略值，先讓手臂自己量
+            if learn and not self.homed:
+                raise RuntimeError(tr("第一次要先記住感測器位置：請關閉馬達，把手臂精準對準原點標記，點「原點」歸零，再按「自動校正」"))
+            rough = not self.r.enabled and not learn
+            on = self.r.enabled
             if not rough and not self.homed:
                 raise RuntimeError(tr("還沒設定原點。請先關閉馬達，把手臂大致擺到原點姿勢，再按「自動校正」"))
             left = homing.missing(table)
             ask = tr("手臂會一軸一軸自己動，慢慢去碰感測器，需要幾分鐘。\n\n1. 手臂周圍已經淨空\n2. 有人守在實體急停旁")
             if rough:
                 ask += tr("\n3. 馬達電源已打開，手臂大致擺在原點姿勢 (差 %.0f 度以內)：") % homing.MARGIN + C.HOME_TEXT
+            if learn:
+                ask = tr("第一次執行：手臂會自己碰感測器，記住它們的位置，原點不變。\n剛才歸零時有精準對準標記嗎？之後的校正都以它為準。\n\n") + ask + tr("\n3. 馬達電源已打開")
             if left:
                 ask += tr("\n\n這幾軸沒有感測器資料，不會校正：") + ", ".join(left)
             if not messagebox.askyesno(tr("自動校正"), ask + tr("\n\n開始？")):
                 return
             self.idle()
-            if self.r.enabled == rough:
+            if self.r.enabled != on:
                 raise RuntimeError(tr("馬達狀態變了，請再按一次"))
-            self.homed = False
+            self.homed = learn                  # 只是記住感測器，原點沒有變
             r, halt = self.r, self.halt
 
             def go():
@@ -816,8 +822,12 @@ class Pendant:
                     r.zero()
                     if halt.is_set():
                         raise RuntimeError(tr("已停止"))
+                if not r.enabled:
                     r.enable()
-                res = homing.Homing(r, table, halt.is_set, self.homing_step, not self.sim).run()
+                res = homing.Homing(r, table, halt.is_set, self.homing_step, not self.sim).run(learn)
+                if learn:
+                    self.homing_done = tr("已記住感測器位置：") + "  ".join("%s %.2f°" % (n, table[str(k)]["angle"]) for k, n, _ in res)
+                    return
                 self.homed = not (left and rough)
                 self.homing_done = tr("自動校正完成。修正：") + "  ".join("%s %+.2f°" % (n, d) for _, n, d in res) + (
                     tr("  沒校正：") + ", ".join(left) if left else "")

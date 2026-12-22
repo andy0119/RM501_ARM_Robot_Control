@@ -466,5 +466,9 @@
  "馬達狀態變了，請再按一次": "The motor state changed, press again",
  "自動校正完成。修正：": "Auto calibration done. Correction: ",
  "  沒校正：": "  Not calibrated: ",
+ "第一次要先記住感測器位置：請關閉馬達，把手臂精準對準原點標記，點「原點」歸零，再按「自動校正」": "First run records the sensor positions: turn the motor off, align the arm exactly to its marks, click \"Origin\" to zero, then press \"Auto cal\"",
+ "第一次執行：手臂會自己碰感測器，記住它們的位置，原點不變。\n剛才歸零時有精準對準標記嗎？之後的校正都以它為準。\n\n": "First run: the arm touches the sensors by itself and records where they are. The origin does not change.\nWas the arm exactly on its marks when you zeroed it? Every later calibration relies on this.\n\n",
+ "\n3. 馬達電源已打開": "\n3. Motor power is on",
+ "已記住感測器位置：": "Sensor positions recorded: ",
  "自動校正中": "Auto calibrating"
 }

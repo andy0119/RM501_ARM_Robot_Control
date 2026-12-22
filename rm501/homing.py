@@ -122,7 +122,7 @@ class Homing:
         with self.r._lock:
             return self.r.hw.sensors()[i]
 
-    def _axis(self, i, e):
+    def _axis(self, i, e, learn=False):
         r, name, d = self.r, e["coord"], e["dir"]
         near = at(e["pose"], name, e["angle"] - d * BEFORE)
         far = at(e["pose"], name, e["angle"] + d * MARGIN)
@@ -146,11 +146,17 @@ class Homing:
         if abs(got[1] - got[2]) > AGREE or abs(got[0] - got[1]) > 2 * AGREE:
             raise HomingError(tr("感測器 %d 每次觸發的位置不一樣 (%.2f、%.2f、%.2f 度)，校正中止") % (i + 1, *got))
         err = e["angle"] - (got[1] + got[2]) / 2
-        r.shift([u * err for u in UNIT[name]])
+        if learn:
+            e["pose"] = [round(v, 2) for v in at(e["pose"], name, e["angle"] - err)]
+            e["angle"] = round(e["angle"] - err, 3)
+            e.pop("rough", None)
+        else:
+            r.shift([u * err for u in UNIT[name]])
         return name, err
 
-    def run(self):
-        """回傳 [(感測器編號, 角度名稱, 修正了幾度)]。結束時手臂在原點姿勢，馬達開著。"""
+    def run(self, learn=False):
+        """回傳 [(感測器編號, 角度名稱, 修正了幾度)]。結束時手臂在原點姿勢，馬達開著。
+        learn=True：手臂已經精準歸零，不改原點，而是記住感測器在哪裡。全部成功才存檔。"""
         r, res = self.r, []
         if not self.table:
             raise HomingError(tr("還沒有感測器資料，請先執行 5_sensor_test.py"))
@@ -158,8 +164,10 @@ class Homing:
             self._travel(C.HOME_POSE)
             for k in sorted(self.table):
                 self.say(tr("自動校正：感測器 %s") % k)
-                res.append((int(k), *self._axis(int(k) - 1, self.table[k])))
+                res.append((int(k), *self._axis(int(k) - 1, self.table[k], learn)))
                 self._travel(C.HOME_POSE)
+            if learn:
+                save(self.table)
         finally:
             with r._lock:
                 r.go = False

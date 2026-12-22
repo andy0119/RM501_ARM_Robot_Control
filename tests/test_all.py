@@ -304,6 +304,7 @@ rec = Recorder(); [rec.add(t, [c, 0, 0, 0, 0], [s] + [False] * 4) for t, c, s in
 ok("感測器：接點彈跳只算一次", rec.bounces[0] == 1 and sum(len(v) for _, v in rec.groups(0, "A1")) == 1)
 # --- 自動校正原點 ---
 from rm501 import homing
+import tempfile
 _h = homing.FAST, homing.SLOW, C.VMAX, C.AMAX
 homing.FAST, homing.SLOW, C.VMAX, C.AMAX = 8.0, 3.0, [18.0] * 5, [80.0] * 5
 _demo = homing.DEMO
@@ -325,6 +326,10 @@ ok("  結束在原點、馬達還開著、設定有還原", r.enabled and max(ab
 r.move_joints([10, -40, -50, -30, 15]); ok("  校正後正常移動", abs(r.fb[1] + 40) < .5)
 r.disable(); r.zero(); ok("  重新歸零會清掉修正", r.hw.offset == [0] * 5 and abs(r.fb[0]) < .1); r.close()
 A1 = {"1": homing.DEMO["1"]}
+_f, homing.FILE = homing.FILE, os.path.join(tempfile.mkdtemp(), "homing.json")
+s, r = new(); homing.practice(s, [0.0] * 5); r.zero(); r.enable(); near1 = {"1": dict(homing.DEMO["1"], angle=26.0, pose=[26, 0, 0, -90, 0], rough=True)}
+homing.Homing(r, near1, real=False).run(learn=True); k = homing.load()["1"]
+ok("手臂自己碰感測器記住位置，原點不變", abs(k["angle"] - 30) < .2 and "rough" not in k and r.hw.offset == [0] * 5 and abs(k["pose"][0] - 30) < .2, k); r.close(); homing.FILE = _f
 def dead(s, r): s.switch[0] = lambda c: False
 s, r, res, e = cal([0] * 5, A1, dead); ok("自動校正：感測器沒訊號會停", "沒有碰到" in str(res) and not r.go and r.fixed is None, res); r.close()
 def held(s, r): s.switch[0] = lambda c: True
@@ -346,6 +351,9 @@ ok("自動校正：找出沒資料的軸", homing.missing({"2": homing.DEMO["2"]
 homing.FAST, homing.SLOW, C.VMAX, C.AMAX = _h; homing.DEMO = _demo
 rec = sense(w, sw); k = rec.entry(3); ok("感測器資料可以給自動校正用", k["coord"] == "A4" and k["dir"] == 1 and abs(k["angle"] + 20) < .2, k)
 rec = sense([pose(3, v) for v in (-60, -10) * 3], sw); ok("A5 沒轉過就分不出來", rec.entry(3) == "?", rec.entry(3))
+def wrist(m4, m5=0): return [H0[0], H0[1], H0[2], H0[3] - m4 + m5, -m4 - m5]     # 4、5 號馬達各轉幾度
+rec = sense([wrist(0, 18)] + [wrist(m, 18) for m in (30, -10) * 3], lambda q, e: [False] * 4 + [e[3] / 213.33 > 20])
+ok("沒動的 5 號馬達不會被當成穩定 (真機遇過)", rec.judge(4)[2] in ("A4", "A5") and rec.entry(4) == "?", (rec.judge(4)[2:], rec.entry(4)))
 _f, homing.FILE = homing.FILE, os.path.join(d, "homing.json"); homing.save({"4": k}); homing.save(A1); ok("資料存檔會合併", set(homing.load()) == {"1", "4"})
 open(homing.FILE, "w").write("{}x"); err("壞掉的檔案", homing.load, homing.HomingError, "讀不懂"); homing.FILE = _f
 # --- 英文翻譯：每一句顯示的中文都要有英文 ---

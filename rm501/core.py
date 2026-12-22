@@ -28,6 +28,7 @@ class Core:
         self.scale = [1.0] * 5      # 各軸速度比例，讓 5 軸同時到位
         self.fault = None
         self.moving = False
+        self.loose, self.follow = 0.0, None     # 自動校正用：極限放寬幾度、較小的追隨誤差
         self.line = None            # 走直線或圓滑路徑時的 track.Track
 
     def sync(self, fb):
@@ -60,7 +61,7 @@ class Core:
         else:
             self._axes(tgt, go, s, dt)
         for i in range(5):
-            if abs(self.ref[i] - fb[i]) > C.FOLLOW_ERR[i]:
+            if abs(self.ref[i] - fb[i]) > min(C.FOLLOW_ERR[i], self.follow or C.FOLLOW_ERR[i]):
                 self.fault = (tr("第 %d 軸跟不上命令 (差 %.1f 度)。可能卡住、碰到感測器、"
                               "方向接反或編碼器斷線") % (i + 1, self.ref[i] - fb[i]))
         if self.fault:
@@ -80,7 +81,7 @@ class Core:
             t = tgt[i]
             if t != t:
                 t = self.ref[i]
-            d = min(C.QMAX[i], max(C.QMIN[i], t)) - self.ref[i]
+            d = min(C.QMAX[i] + self.loose, max(C.QMIN[i] - self.loose, t)) - self.ref[i]
             v, a = 0.0, C.AMAX[i]
             if go:
                 a *= self.scale[i]

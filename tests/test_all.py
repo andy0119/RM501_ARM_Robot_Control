@@ -302,6 +302,52 @@ w = [pose(3, v, a5=r) for r in (0, 30, -40) for v in (-60, -10, -60)]
 rec = sense(w, sw); k, _, n, g = rec.judge(3); ok("感測器：差動機構找出是 A4", (k, n) == ("good", "A4") and abs(g[0][1][0] + 20) < .2, (k, n, g))
 rec = Recorder(); [rec.add(t, [c, 0, 0, 0, 0], [s] + [False] * 4) for t, c, s in ((0, 0, 0), (.01, 40, 1), (.02, 42, 0), (.03, 44, 1))]
 ok("感測器：接點彈跳只算一次", rec.bounces[0] == 1 and sum(len(v) for _, v in rec.groups(0, "A1")) == 1)
+# --- 自動校正原點 ---
+from rm501 import homing
+_h = homing.FAST, homing.SLOW, C.VMAX, C.AMAX
+homing.FAST, homing.SLOW, C.VMAX, C.AMAX = 8.0, 3.0, [18.0] * 5, [80.0] * 5
+_demo = homing.DEMO
+homing.DEMO = dict(_demo, **{"1": dict(_demo["1"], angle=30.0, pose=[30, 0, 0, -90, 0]), "5": dict(_demo["5"], angle=30.0, pose=[0, 0, 0, -90, 30])})   # 近一點，測試比較快
+def cal(skew, table=homing.DEMO, change=None):
+    """手臂實際偏 skew 度時自動校正，回傳 (sim, robot, 修正結果, 實際角度的誤差)。"""
+    s, r = new(); homing.practice(s, skew); r.zero(); r.enable()
+    if change: change(s, r)
+    try:
+        res = homing.Homing(r, table, real=False).run()
+    except Exception as e:
+        res = e
+    from rm501.core import counts_to_deg
+    with r._lock: true = counts_to_deg([a + b for a, b in zip(s.pos, s.org)])
+    return s, r, res, max(abs(a - b) for a, b in zip(true, r.fb))
+s, r, res, e = cal([5, -4, 3, -5, 6])
+ok("自動校正：五軸偏掉都修回來", isinstance(res, list) and len(res) == 5 and e < .3, (res, e))
+ok("  結束在原點、馬達還開著、設定有還原", r.enabled and max(abs(a - b) for a, b in zip(r.fb, C.HOME_POSE)) < .5 and r.core.loose == 0 and r.fixed is None and not any(x.read() for x in r.hw.remove))
+r.move_joints([10, -40, -50, -30, 15]); ok("  校正後正常移動", abs(r.fb[1] + 40) < .5)
+r.disable(); r.zero(); ok("  重新歸零會清掉修正", r.hw.offset == [0] * 5 and abs(r.fb[0]) < .1); r.close()
+A1 = {"1": homing.DEMO["1"]}
+def dead(s, r): s.switch[0] = lambda c: False
+s, r, res, e = cal([0] * 5, A1, dead); ok("自動校正：感測器沒訊號會停", "沒有碰到" in str(res) and not r.go and r.fixed is None, res); r.close()
+def held(s, r): s.switch[0] = lambda c: True
+s, r, res, e = cal([0] * 5, A1, held); ok("自動校正：感測器一直觸發會停", "不該觸發" in str(res), res); r.close()
+def noisy(s, r):
+    k = [0, False]
+    def f(c):
+        on = c[0] / 160 > 30 + 3 * k[0]; k[0] += k[1] and not on; k[1] = on
+        return on
+    s.switch[0] = f
+s, r, res, e = cal([0] * 5, A1, noisy); ok("自動校正：觸發位置飄掉會停", "不一樣" in str(res), res); r.close()
+s, r, res, e = cal([0] * 5, A1, lambda s, r: threading.Timer(.6, r.disable).start()); ok("自動校正：急停會中止", isinstance(res, Exception) and not any(out(s)), res); r.close()
+s, r, res, e = cal([0] * 5, A1, lambda s, r: s.stuck.__setitem__(0, True)); ok("自動校正：卡住會斷電", "跟不上" in str(res) and not any(out(s)), res); r.close()
+M = {"4": dict(coord="M4", dir=1, angle=30.0, pose=[0, 0, 0, -40, 20]), "5": dict(coord="M5", dir=1, angle=40.0, pose=[0, 0, 0, -40, -20])}
+def motors(s, r):
+    for i, k in ((3, "4"), (4, "5")): s.switch[i] = lambda c, i=i, a=M[k]["angle"]: c[i] / 213.33 > a
+s, r, res, e = cal([0, 0, 0, 4, -5], M, motors); ok("自動校正：感測器裝在差動的馬達上", isinstance(res, list) and e < .3, (res, e)); r.close()
+ok("自動校正：找出沒資料的軸", homing.missing({"2": homing.DEMO["2"], "4": M["4"]}) == ["A1", "A3", "A4", "A5"] and not homing.missing(homing.DEMO))
+homing.FAST, homing.SLOW, C.VMAX, C.AMAX = _h; homing.DEMO = _demo
+rec = sense(w, sw); k = rec.entry(3); ok("感測器資料可以給自動校正用", k["coord"] == "A4" and k["dir"] == 1 and abs(k["angle"] + 20) < .2, k)
+rec = sense([pose(3, v) for v in (-60, -10) * 3], sw); ok("A5 沒轉過就分不出來", rec.entry(3) == "?", rec.entry(3))
+_f, homing.FILE = homing.FILE, os.path.join(d, "homing.json"); homing.save({"4": k}); homing.save(A1); ok("資料存檔會合併", set(homing.load()) == {"1", "4"})
+open(homing.FILE, "w").write("{}x"); err("壞掉的檔案", homing.load, homing.HomingError, "讀不懂"); homing.FILE = _f
 # --- 英文翻譯：每一句顯示的中文都要有英文 ---
 import ast as _ast, glob as _glob, json as _json, re as _re
 _en = _json.load(open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "rm501", "lang_en.json"), encoding="utf-8"))

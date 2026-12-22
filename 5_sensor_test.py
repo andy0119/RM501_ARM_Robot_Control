@@ -23,6 +23,7 @@ def main():
         return
     from rm501 import config as C
     from rm501.fpga import ArmFpga, open_session
+    from rm501 import homing
     from rm501.sensors import Recorder, coords, names
     try:
         hw = ArmFpga(open_session(C.ARM_BITFILE))
@@ -69,6 +70,15 @@ def main():
     print("\n".join(rec.report()))
     print(tr("太短的訊號可能讀不到，所以「沒有觸發」不代表一定沒有接線。"))
     print(tr("\n紀錄已存到"), save(rec, zeroed))
+    got = {str(i + 1): rec.entry(i) for i in range(5)}
+    for k in [k for k in got if got[k] == "?"]:
+        print(tr("感測器 %s：分不出是 A4 還是 A5 帶動。請重測，每次觸發前先把另一軸轉到不同角度。") % k)
+    got = {k: e for k, e in got.items() if e and e != "?"}
+    if not zeroed:
+        print(tr("沒有歸零，所以不會更新自動校正的資料。"))
+    elif got:
+        homing.save(got)
+        print(tr("自動校正的資料已更新 (homing.json)：感測器 %s") % ", ".join(sorted(got)))
 
 
 if __name__ == "__main__":

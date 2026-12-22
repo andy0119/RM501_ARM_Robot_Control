@@ -136,7 +136,7 @@ This loads the FPGA file, so the stored encoder positions are lost. Push each ax
 python 5_sensor_test.py
 ```
 
-Push each axis slowly by hand. It records the angle where each sensor triggers and whether it repeats, to tell if the sensors can be used for automatic homing. Press Ctrl+C for the result; logs are saved in `sensor_logs`. Zero the arm again afterwards.
+Push each axis slowly by hand. It records the angle where each sensor triggers and whether it repeats, to tell if the sensors can be used for automatic homing. Press Ctrl+C for the result; logs are saved in `sensor_logs`. If you zeroed first, sensors with a repeatable trigger are written to `homing.json` for "Auto cal". Zero the arm again afterwards.
 
 **C. First motion (someone's hand on the physical E-stop, nothing under the arm)**
 
@@ -145,6 +145,14 @@ Push each axis slowly by hand. It records the angle where each sensor triggers a
 3. Click "Origin" to zero → switch on motor power → click "Motor" to turn it on. The arm should not move
 4. Speed 5%, step 1; press − and + once on each axis and check the direction and numbers
 5. Before finishing press "Home", support the arm, then turn the motor off
+
+**C2. Automatic origin calibration (needs `homing.json` from B2)**
+
+1. Finish C first and confirm every axis moves in the right direction
+2. Turn the motor off and put the arm **roughly** in the home pose (within 10°)
+3. Turn motor power on, keep **someone at the physical E-stop**, and press "Auto cal"
+
+One axis moves at a time: go to 15° before the trigger → touch the sensor at 2°/s → back off 3° → touch twice more at 0.5°/s → compute the origin → go home. It stops if the two touches differ by more than 0.5°, if the sensor is not found within 10° extra travel, or if the sensor stays on. **It never drives into the mechanical stops.** Accuracy depends on how well the arm was aligned by hand in B2. It also works in simulation, with a made-up origin error for practice. **Not yet tested on the real arm.**
 
 **D. Writing your own program**: see `example_pick.py`
 

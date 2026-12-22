@@ -107,6 +107,22 @@ class Recorder:
             return "loose", tr("每次觸發的位置差超過 %.1f 度，不夠穩定") % GOOD, k, g
         return "good", tr("觸發位置穩定，可以考慮用來自動找原點"), k, g
 
+    def entry(self, i):
+        """給自動校正用的觸發資料。不夠穩定回傳 None，分不出是哪個角度帶動的回傳 "?"。"""
+        st, _, name, g = self.judge(i)
+        g = [(d, v) for d, v in g if d and len(v) >= TIMES]
+        if st != "good" or not g:
+            return None
+        for k in names(i):
+            h = self.groups(i, k)
+            if k != name and self.moved(k) >= MOVED and len(h) == len(self.groups(i, name)) \
+                    and max(max(v) - min(v) for _, v in h) <= GOOD:
+                return "?"
+        d, v = max(g, key=lambda x: len(x[1]))
+        p = [e["pos"] for e in self.events if e["sensor"] == i + 1 and e["on"] and not e["bounce"] and e["dir"][name] == d]
+        mid = lambda k: sorted(x[k] for x in p)[len(p) // 2]
+        return dict(coord=name, dir=d, angle=round(sum(v) / len(v), 3), pose=[round(mid("A%d" % j), 2) for j in range(1, 6)])
+
     def report(self):
         out = []
         for i in range(5):

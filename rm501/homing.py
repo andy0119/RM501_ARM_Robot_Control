@@ -1,0 +1,179 @@
+"""自動校正原點：每軸慢慢走到感測器觸發，退開，再更慢地碰兩次，用觸發點算出真正的角度。
+
+觸發角度由 5_sensor_test.py 量出來，存在 homing.json。手臂要先大致擺在原點姿勢 (差 MARGIN 度以內)，
+這樣角度極限和桌面檢查才有意義。只碰感測器，不會去撞機械極限。"""
+from .lang import tr
+import json
+import os
+import time
+from . import config as C
+from .core import deg_to_counts
+from .kinematics import check_clearance, check_limits
+from .sensors import coords
+
+FILE = os.path.join(C._HERE, "homing.json")
+MARGIN = 10.0               # 原點最多可以差幾度，也是找感測器時最多多走幾度
+BEFORE = 15.0               # 先快走到觸發點前幾度，再開始慢慢找
+BACK = 3.0                  # 碰到後退開幾度
+FAST, SLOW = 2.0, 0.5       # 第一次、之後碰感測器的速度 (度/秒)
+TRAVEL = 0.2                # 其他移動最快的速度比例 (真機)
+AGREE = 0.5                 # 兩次慢碰的位置最多差幾度
+
+# 每個角度增加 1 度時，A1~A5 各變幾度。4、5 號馬達在差動機構上，轉一顆會同時動到 A4 和 A5
+UNIT = {"A%d" % (i + 1): [float(i == j) for j in range(5)] for i in range(5)}
+UNIT["M4"], UNIT["M5"] = [0, 0, 0, -1.0, -1.0], [0, 0, 0, 1.0, -1.0]
+
+# 模擬練習用的感測器位置，不是真機的數字
+DEMO = {"1": dict(coord="A1", dir=1, angle=140.0, pose=[140, 0, 0, -90, 0]),
+        "2": dict(coord="A2", dir=1, angle=8.0, pose=[0, 8, 0, -90, 0]),
+        "3": dict(coord="A3", dir=-1, angle=-85.0, pose=[0, 0, -85, -90, 0]),
+        "4": dict(coord="A4", dir=1, angle=80.0, pose=[0, 0, 0, 80, 0]),
+        "5": dict(coord="A5", dir=1, angle=165.0, pose=[0, 0, 0, -90, 165])}
+
+
+class HomingError(RuntimeError):
+    pass
+
+
+def coord(q, name):
+    return coords(deg_to_counts(q))[name]
+
+
+def at(pose, name, v):
+    """把 pose 沿著 name 移到角度 v。"""
+    d = v - coord(pose, name)
+    return [a + u * d for a, u in zip(pose, UNIT[name])]
+
+
+def load():
+    """讀 homing.json：{感測器編號: 觸發資料}。沒有檔案就回傳空的。"""
+    try:
+        with open(FILE, encoding="utf-8") as f:
+            data = json.load(f)
+    except FileNotFoundError:
+        return {}
+    except ValueError as e:
+        raise HomingError(tr("homing.json 讀不懂：%s") % e)
+    try:
+        for k, e in data.items():
+            if k not in "12345" or e["coord"] not in UNIT or e["dir"] not in (1, -1) or len(e["pose"]) != 5:
+                raise ValueError(k)
+            float(e["angle"]), [float(v) for v in e["pose"]]
+    except (KeyError, TypeError, ValueError, AttributeError) as e:
+        raise HomingError(tr("homing.json 讀不懂：%s") % e)
+    return data
+
+
+def save(new):
+    """只更新這次量到的感測器，其他保留。"""
+    data = load()
+    data.update(new)
+    with open(FILE, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=1, sort_keys=True)
+
+
+def practice(sim, skew=None):
+    """模擬環境：裝上感測器。skew = 手臂實際上和原點差幾度，用來練習校正。"""
+    if skew is not None or not any(sim.switch):
+        sim.org = deg_to_counts([a + b for a, b in zip(C.HOME_POSE, skew or [0.0] * 5)])
+    for k, e in DEMO.items():
+        sim.switch[int(k) - 1] = lambda enc, e=e: (coords(enc)[e["coord"]] - e["angle"]) * e["dir"] > 0
+
+
+class Homing:
+    def __init__(self, robot, table, stopped=lambda: False, say=lambda t: None, real=True):
+        self.r, self.table, self.stopped, self.say, self.real = robot, table, stopped, say, real
+
+    def _go(self, q, speed, watch=None):
+        """走到 q。watch = 感測器 (0~4)，觸發就停並回傳那時的編碼器，沒觸發回傳 None。"""
+        r = self.r
+        with r._lock:
+            if not r.enabled:
+                raise HomingError(r.fault or tr("馬達已關閉，校正中止"))
+            if self.stopped():
+                raise HomingError(tr("已停止"))
+            check_clearance(r.core.ref, q)
+            r.fixed, r.watch, r.hit = speed, watch, None
+            r.core.loose, r.core.follow = MARGIN + 1, 3.0 if watch is not None else None
+            r.core.plan(q)
+            r.tgt, r.go, r.core.moving = list(q), True, True
+        still = 0
+        while still < 5:
+            time.sleep(C.PERIOD)
+            with r._lock:
+                if not r.enabled:
+                    raise HomingError(r.fault or tr("馬達已關閉，校正中止"))
+                if r.hit is not None:
+                    return r.hit
+                if self.stopped() or not r.go:
+                    raise HomingError(tr("已停止"))
+                still = 0 if r.core.moving else still + 1
+        return None
+
+    def _travel(self, q):
+        check_limits(q)
+        self._go(q, min(self.r.override, TRAVEL) if self.real else self.r.override)
+
+    def _remove(self, i, on):
+        with self.r._lock:
+            self.r.hw.remove[i].write(bool(on or C.IGNORE_SENSOR[i]))
+
+    def _pressed(self, i):
+        with self.r._lock:
+            return self.r.hw.sensors()[i]
+
+    def _axis(self, i, e):
+        r, name, d = self.r, e["coord"], e["dir"]
+        near = at(e["pose"], name, e["angle"] - d * BEFORE)
+        far = at(e["pose"], name, e["angle"] + d * MARGIN)
+        check_clearance(near, far)          # 出發前就先確認整段都安全
+        self._remove(i, self._pressed(i))   # 一開始就壓著的話，要先略過才退得開
+        self._travel(near)
+        if self._pressed(i):
+            raise HomingError(tr("感測器 %d 在不該觸發的地方觸發。原點可能差太多，或感測器有問題") % (i + 1))
+        self._remove(i, False)
+        got = []
+        for v in (FAST, SLOW, SLOW):
+            hit = self._go(far, v / C.VMAX[i], i)
+            if hit is None:
+                raise HomingError(tr("走到底都沒有碰到感測器 %d。原點可能差超過 %.0f 度，或感測器沒有訊號") % (i + 1, MARGIN))
+            got.append(coords(hit)[name])
+            # 觸發時控制迴圈已經開啟略過，否則 FPGA 斷電，這一軸退不開
+            self._go(at(r.command(), name, got[-1] - d * BACK), FAST / C.VMAX[i])
+            if self._pressed(i):
+                raise HomingError(tr("退開後感測器 %d 還是觸發，校正中止") % (i + 1))
+            self._remove(i, False)
+        if abs(got[1] - got[2]) > AGREE or abs(got[0] - got[1]) > 2 * AGREE:
+            raise HomingError(tr("感測器 %d 每次觸發的位置不一樣 (%.2f、%.2f、%.2f 度)，校正中止") % (i + 1, *got))
+        err = e["angle"] - (got[1] + got[2]) / 2
+        r.shift([u * err for u in UNIT[name]])
+        return name, err
+
+    def run(self):
+        """回傳 [(感測器編號, 角度名稱, 修正了幾度)]。結束時手臂在原點姿勢，馬達開著。"""
+        r, res = self.r, []
+        if not self.table:
+            raise HomingError(tr("還沒有感測器資料，請先執行 5_sensor_test.py"))
+        try:
+            self._travel(C.HOME_POSE)
+            for k in sorted(self.table):
+                self.say(tr("自動校正：感測器 %s") % k)
+                res.append((int(k), *self._axis(int(k) - 1, self.table[k])))
+                self._travel(C.HOME_POSE)
+        finally:
+            with r._lock:
+                r.go = False
+                r.fixed = r.watch = r.hit = r.core.follow = None
+                r.core.loose = 0.0
+                for i in range(5):
+                    r.hw.remove[i].write(bool(C.IGNORE_SENSOR[i]))
+        return res
+
+
+def missing(table):
+    """哪些關節沒有感測器資料，只能靠手動對準。差動機構要兩顆馬達都校正才算。"""
+    names = {e["coord"] for e in table.values()}
+    out = [n for n in ("A1", "A2", "A3") if n not in names]
+    if len(names & {"A4", "A5", "M4", "M5"}) < 2:
+        out += [n for n in ("A4", "A5") if n not in names]
+    return out

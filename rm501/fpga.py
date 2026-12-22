@@ -76,6 +76,7 @@ class ArmFpga:
         self.safe, self.rst = each("emergency button%d"), each("reset %d")
         self.remove, self.idx = each("remove%d"), each("Mod%d/Encoder Index")
         self.g_on, self.g_dir = find(r, GRIP_ON), find(r, GRIP_DIR)
+        self.offset = [0] * 5       # 自動校正算出的修正 (counts)
         self.dog = None
         self.off()
         for i in range(5):
@@ -89,7 +90,7 @@ class ArmFpga:
                 raise RuntimeError(tr("看門狗啟動失敗，為了安全不繼續"))
 
     def read(self):
-        return [int(e.read()) for e in self.enc]
+        return [int(e.read()) + o for e, o in zip(self.enc, self.offset)]
 
     def sensors(self):
         return [bool(i.read()) for i in self.idx]
@@ -136,6 +137,7 @@ class ArmFpga:
         time.sleep(0.05)
         for b in self.rst:
             b.write(False)
+        self.offset = [0] * 5
         time.sleep(0.05)
 
     def close(self):

@@ -27,6 +27,7 @@ class SimSession:
         self.pos, self.w = [float(c) for c in counts], [0.0] * 5
         self.sign, self.stuck = [1] * 5, [False] * 5
         self.arm, self.xy = arm, xy
+        self.org, self.switch = [0.0] * 5, [None] * 5       # 歸零點的實際位置、感測器 (實際位置 -> 是否觸發)
         self.xp, self.xw, self.xstuck, self.xsign = [0.0, 0.0], [0.0, 0.0], [False] * 2, [1, 1]
         self.registers = {}
         if xy:
@@ -68,8 +69,12 @@ class SimSession:
                 if not self.stuck[i]:
                     self.pos[i] += self.w[i] * h
             if R["reset " + k].v:
+                self.org[i] += self.pos[i]
                 self.pos[i] = 0.0
             R["encoder position " + k].v = int(round(self.pos[i]))
+        for i in range(5) if self.arm else ():
+            if self.switch[i]:
+                R["Mod%d/Encoder Index " % (i + 1)].v = self.switch[i]([a + b for a, b in zip(self.pos, self.org)])
 
     def run(self):
         pass

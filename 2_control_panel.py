@@ -4,6 +4,7 @@
 from rm501 import lang
 from rm501.lang import tr
 import os
+import random
 import re
 import subprocess
 import sys
@@ -13,7 +14,7 @@ import tkinter as tk
 from math import hypot
 from tkinter import filedialog, messagebox
 from rm501 import config as C
-from rm501 import camview, links, scene
+from rm501 import camview, homing, links, scene
 from rm501 import path as P
 from rm501.fpga import open_session
 from rm501.kinematics import Unreachable, check_limits, fk, ik, line, nearest, reach, route
@@ -48,6 +49,7 @@ class Pendant:
         self.root, self.r, self.sim, self.xy = root, robot, sim, robot.xy
         self.busy = self.jogging = False
         self.result = self.step_now = self.shown = self.memo = None
+        self.note = self.homing_done = ""
         self.halt, self.homed, self.seen, self.calc, self.due = threading.Event(), False, None, None, 0.0
         self.split = robot.xy is None               # 手臂和底板是兩份 FPGA 檔
         root.title(tr("RM-501 教導器") + (tr("  [模擬]") if sim else ""))
@@ -231,6 +233,7 @@ class Pendant:
         r.pack(side="bottom", fill="x", pady=(4, 0))
         self.btn(r, tr("▶ 執行"), self.run_path, GREEN, 14).pack(side="left", fill="x", expand=True, padx=2, ipady=3)
         self.btn(r, tr("⌂ 回原點"), self.home, KEY, 14).pack(side="left", padx=2, ipady=3, ipadx=6)
+        self.btn(r, tr("自動校正"), self.auto_home, KEY, 14).pack(side="left", padx=2, ipady=3, ipadx=6)
         self.btn(r, tr("■ 中止"), self.halt_path, AMBER, 14).pack(side="left", fill="x", expand=True, padx=2, ipady=3)
         for t, f in ((tr("說明"), self.help), (tr("存檔"), self.save), (tr("開啟檔案"), self.load)):
             self.btn(h, t, f, KEY, 10, pady=3).pack(side="right", padx=2, ipadx=6)
@@ -568,7 +571,7 @@ class Pendant:
         def go():
             try:
                 fn()
-                m = (done, TXT)
+                m = (done() if callable(done) else done, TXT)
             except Exception as e:
                 m = (str(e), "#ff8f8f")
             self.step_now, self.result, self.busy = None, m, False
@@ -779,6 +782,51 @@ class Pendant:
                 self.r.zero()
                 self.homed = True
         self.try_(do)
+
+    def auto_home(self):
+        """用感測器自動校正原點。真機要先用 5_sensor_test.py 量過觸發角度。"""
+        def do():
+            self.idle()
+            if isinstance(self.r, NoArm):
+                raise RuntimeError(tr("現在是底板模式，請先切回手臂"))
+            table = homing.DEMO if self.sim else homing.load()
+            if not table:
+                raise RuntimeError(tr("還沒有感測器資料，請先執行 5_sensor_test.py"))
+            rough = not self.r.enabled
+            if not rough and not self.homed:
+                raise RuntimeError(tr("還沒設定原點。請先關閉馬達，把手臂大致擺到原點姿勢，再按「自動校正」"))
+            left = homing.missing(table)
+            ask = tr("手臂會一軸一軸自己動，慢慢去碰感測器，需要幾分鐘。\n\n1. 手臂周圍已經淨空\n2. 有人守在實體急停旁")
+            if rough:
+                ask += tr("\n3. 馬達電源已打開，手臂大致擺在原點姿勢 (差 %.0f 度以內)：") % homing.MARGIN + C.HOME_TEXT
+            if left:
+                ask += tr("\n\n這幾軸沒有感測器資料，不會校正：") + ", ".join(left)
+            if not messagebox.askyesno(tr("自動校正"), ask + tr("\n\n開始？")):
+                return
+            self.idle()
+            if self.r.enabled == rough:
+                raise RuntimeError(tr("馬達狀態變了，請再按一次"))
+            self.homed = False
+            r, halt = self.r, self.halt
+
+            def go():
+                if self.sim:
+                    homing.practice(r.hw.s, [random.uniform(-6, 6) for _ in range(5)] if rough else None)
+                if rough:
+                    r.zero()
+                    if halt.is_set():
+                        raise RuntimeError(tr("已停止"))
+                    r.enable()
+                res = homing.Homing(r, table, halt.is_set, self.homing_step, not self.sim).run()
+                self.homed = not (left and rough)
+                self.homing_done = tr("自動校正完成。修正：") + "  ".join("%s %+.2f°" % (n, d) for _, n, d in res) + (
+                    tr("  沒校正：") + ", ".join(left) if left else "")
+            self.homing_done = ""
+            self.work(tr("自動校正中"), go, lambda: self.homing_done)
+        self.try_(do)
+
+    def homing_step(self, t):
+        self.note = t               # 在背景執行，由 tick 顯示
 
     def kill(self):
         self.halt.set()
@@ -1158,6 +1206,9 @@ class Pendant:
         self.lamp[tr("馬達")].configure(text="ON" if r.enabled else "OFF", fg="#5fd38d" if r.enabled else "#ff8f8f")
         self.lamp[tr("狀態")].configure(text=state[0], fg="#ff8f8f" if r.fault else state[1])
         self.lamp[tr("原點")].configure(text="--" if not arm else tr("已設定") if self.homed else tr("未設定"), fg=TXT if self.homed or not arm else AMBER)
+        if self.busy and self.note:
+            self.say(self.note)
+        self.note = ""
         if not self.busy and self.result:
             self.say(*self.result)
             self.result = None

@@ -4,7 +4,7 @@ import atexit
 import threading
 import time
 from . import config as C
-from .core import Core, counts_to_deg
+from .core import Core, counts_to_deg, deg_to_counts
 from .fpga import ArmFpga, open_session
 from .track import Segment, Track
 from .xy import XY, supported
@@ -31,6 +31,7 @@ class Robot:
         self.fb = counts_to_deg(self.hw.read())
         self.tgt, self.pwm = list(self.fb), [0] * 5
         self.sensor, self.period = [False] * 5, 0.0
+        self.fixed = self.watch = self.hit = None   # 自動校正用：固定速度、要看的感測器、觸發時的編碼器
         self.grip, self._grip_end = None, None     # True 夾緊 / False 打開 / None 還沒動過
         self._lock, self._stop = threading.RLock(), threading.Event()
         self._thread = threading.Thread(target=self._loop, daemon=True)
@@ -71,14 +72,26 @@ class Robot:
             self.fb, self.pwm = counts_to_deg(enc), [0] * 5
             self.core.sync(self.fb)
             return
+        if self.watch is not None and self.hit is None and self.go and self.hw.sensors()[self.watch]:
+            self._touched(enc)
         if dt > C.MAX_GAP:
             self.core.fault = tr("控制迴圈中斷 %.2f 秒，電腦或網路太慢") % dt
-        self.fb, self.pwm = self.core.step(enc, self.tgt, self.go, self.speed * self.override, min(dt, 0.05))
+        self.fb, self.pwm = self.core.step(enc, self.tgt, self.go,
+                                          self.fixed or self.speed * self.override, min(dt, 0.05))
         if self.core.fault:
             self.enabled = self.go = False
             self.hw.off()
         else:
             self.hw.write(self.pwm)
+
+    def _touched(self, enc):
+        """碰到感測器：立刻停住。FPGA 已經切斷這顆馬達，要略過感測訊號才能撐住和退開。"""
+        i, fb = self.watch, counts_to_deg(enc)
+        for j in (i,) if i < 3 else (3, 4):
+            self.core.ref[j] = fb[j]
+        self.core.vel, self.core.moving = [0.0] * 5, False
+        self.tgt, self.go, self.hit, self.watch = list(self.core.ref), False, list(enc), None
+        self.hw.remove[i].write(True)
 
     # ---------- 指令 ----------
     @property
@@ -123,6 +136,17 @@ class Robot:
                 raise RobotError(tr("歸零失敗，編碼器沒有歸零"))
             self.core.sync(self.fb)
             self.tgt = list(self.fb)
+
+    def shift(self, dq):
+        """修正角度讀數，手臂不動。"""
+        with self._lock:
+            if self.core.moving:
+                raise RobotError(tr("還在移動中"))
+            a, b = deg_to_counts(self.core.ref), deg_to_counts([u + v for u, v in zip(self.core.ref, dq)])
+            d = [round(v - u) for u, v in zip(a, b)]
+            self.hw.offset = [o + v for o, v in zip(self.hw.offset, d)]
+            self.core.ref = counts_to_deg([u + v for u, v in zip(a, d)])
+            self.tgt, self.go, self.fb = list(self.core.ref), False, counts_to_deg(self.hw.read())
 
     def start_joints(self, q):
         """開始移動，不等待。"""

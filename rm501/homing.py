@@ -18,7 +18,7 @@ BACK = 3.0                  # 碰到後退開幾度
 FAST, SLOW = 2.0, 0.5       # 第一次、之後碰感測器的速度 (度/秒)
 TRAVEL = 0.2                # 其他移動最快的速度比例 (真機)
 QUICK, QUICK_TRAVEL = 5.0, 0.4      # 感測器位置記住之後，第一次碰和其他移動改用的速度
-ROLL, ROLL_SPEED, LIFT = 120.0, 5.0, -60.0     # A5 自轉找開關：左右各幾度、幾度/秒、先把 A4 抬到幾度離開開關
+ROLL, ROLL_SPEED, GAP = 120.0, 7.0, 2.0     # A5 自轉找開關：左右各幾度、幾度/秒、A4 停在離開關觸發點幾度的上方
 AGREE = 0.5                 # 兩次慢碰的位置最多差幾度
 
 # 每個角度增加 1 度時，A1~A5 各變幾度。4、5 號馬達在差動機構上，轉一顆會同時動到 A4 和 A5
@@ -121,7 +121,7 @@ class Homing:
         return None
 
     def _travel(self, q):
-        check_limits(q)
+        check_limits(q[:3] + [max(q[3], C.QMIN[3])] + q[4:])       # 手腕開關在 A4 極限外一點點，_go 只放寬 MARGIN 度
         self._go(q, min(self.r.override, self.travel) if self.real else self.r.override)
 
     def _remove(self, i, on):
@@ -168,10 +168,12 @@ class Homing:
 
     def _roll(self):
         """A5 慢慢自轉，左右各 ROLL 度，看 4、5 號開關哪個會觸發。回傳概略的觸發資料，都沒碰到回傳 None。"""
-        r, up = self.r, [0.0, 0.0, 0.0, LIFT, 0.0]
+        r, low = self.r, [e["angle"] for e in self.table.values() if e["coord"] == "A4"]
+        up = [0.0, 0.0, 0.0, max(low) + GAP if low else C.HOME_POSE[3], 0.0]       # 開關和 A4 裝在同一處，要夠低才碰得到
         self._travel(up)
-        if self._pressed(3) or self._pressed(4):
-            raise HomingError(tr("感測器 %d 在不該觸發的地方觸發。原點可能差太多，或感測器有問題") % (4 if self._pressed(3) else 5))
+        for i in (3, 4):
+            if self._pressed(i):
+                raise HomingError(tr("感測器 %d 在不該觸發的地方觸發。原點可能差太多，或感測器有問題") % (i + 1))
         for d in (1, -1):
             r.any = True
             try:
@@ -184,20 +186,23 @@ class Homing:
                 a = coords(hit)["A5"]
                 self._go(up[:4] + [a - d * BACK], ROLL_SPEED / C.VMAX[4])
                 return dict(coord="A5", sensor=r.by + 1, dir=d, angle=a, pose=up[:4] + [a], rough=True)
-        self._travel(up)
+        self._go(up, ROLL_SPEED / C.VMAX[4])
 
     def run(self, learn=False):
         """回傳 [(感測器編號, 角度名稱, 修正了幾度)]。結束時手臂在原點姿勢，馬達開著。
-        learn=True：手臂已經精準歸零。位置已量過的照常校正，概略的 (rough) 不改原點，而是記住感測器在哪裡。量到一個就存一個。"""
+        learn=True：手臂已經精準歸零。不改原點，只去量還是概略值 (rough) 的感測器並記住位置，量過的跳過。量到一個就存一個。"""
         r, res = self.r, []
-        if not learn:       # 位置已在真機上量過才加快。最後兩次慢碰不變，準度才不會變差
-            self.fast, self.travel = QUICK, QUICK_TRAVEL
         if not self.table:
             raise HomingError(tr("還沒有感測器資料，請先執行 5_sensor_test.py"))
         try:
             self._travel(C.HOME_POSE)
             for k in sorted(self.table):
-                if k == "A5" and learn and self.table[k].get("rough"):
+                rough = learn and bool(self.table[k].get("rough"))
+                if learn and not rough:
+                    continue            # 量過的不用重跑
+                # 位置已在真機上量過才加快。最後兩次慢碰不變，準度才不會變差
+                self.fast, self.travel = (FAST, TRAVEL) if rough else (QUICK, QUICK_TRAVEL)
+                if k == "A5" and rough:
                     self.say(tr("自動校正：A5 自轉找開關"))
                     self.table[k] = self._roll()
                     if not self.table[k]:               # 轉過了沒有開關，之後不再找
@@ -207,7 +212,7 @@ class Homing:
                         continue
                 self.say(tr("自動校正：感測器 %s") % k)
                 i = int(self.table[k].get("sensor", k)) - 1
-                res.append((int(k) if k.isdigit() else k, *self._axis(i, self.table[k], learn and bool(self.table[k].get("rough")))))
+                res.append((int(k) if k.isdigit() else k, *self._axis(i, self.table[k], rough)))
                 if learn:
                     save({k: self.table[k]})        # 量到一個就存一個
                 self._travel(C.HOME_POSE)

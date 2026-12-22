@@ -343,14 +343,14 @@ except homing.HomingError as x: e = x
 k = homing.load(); ok("手腕：另一個開關沒訊號，超過 3 度就停，已量到的有存", e and "感測器 5" in str(e) and list(k) == ["4"] and -97.5 < low[0] < -95, (e, low)); r.close(); homing.FILE = _f
 def roll(sw):
     """手腕兩個開關裝在 A4 下方，再加上 A5 自轉的開關。回傳 (存檔的資料, 有沒有回到原點且馬達開著)。"""
-    homing.FILE = os.path.join(tempfile.mkdtemp(), "homing.json"); s, r = new(); homing.practice(s, [0.0] * 5); t = {"A5": dict(coord="A5", dir=1, angle=0.0, pose=[0, 0, 0, -60, 0], rough=True)}
-    s.switch[3], s.switch[4] = (lambda e: counts_to_deg(e)[3] < -96), (lambda e: counts_to_deg(e)[3] < -96.4 or sw(counts_to_deg(e)[4]))
+    homing.FILE = os.path.join(tempfile.mkdtemp(), "homing.json"); s, r = new(); homing.practice(s, [0.0] * 5); t = {"A5": dict(coord="A5", dir=1, angle=0.0, pose=[0, 0, 0, -90, 0], rough=True), "4": dict(coord="A4", dir=-1, angle=-94.3, pose=[0, 0, 0, -94.3, 0]), "5": dict(coord="A4", dir=-1, angle=-93.64, pose=[0, 0, 0, -93.64, 0])}
+    s.switch[3], s.switch[4] = (lambda e: counts_to_deg(e)[3] < -94.3), (lambda e: counts_to_deg(e)[3] < -93.64 or counts_to_deg(e)[3] < -91 and sw(counts_to_deg(e)[4]))
     homing.save(t); r.zero(); r.enable(); res = homing.Homing(r, t, real=False).run(learn=True); back = r.enabled and max(abs(a - b) for a, b in zip(r.fb, C.HOME_POSE)) < .5 and not any(x.read() for x in r.hw.remove); r.close()
     return homing.load(), back, t
 _v, homing.ROLL_SPEED, homing.ROLL = (homing.ROLL_SPEED, homing.ROLL), 16.0, 50.0
-k, back, _ = roll(lambda a: a < -30); ok("A5 自轉找到開關 (反方向也找得到)", back and k["A5"]["sensor"] == 5 and k["A5"]["dir"] == -1 and abs(k["A5"]["angle"] + 30) < .3 and "rough" not in k["A5"], k)
-s, r, res, e = cal([0, 0, 0, 0, 5], dict(k), lambda s, r: s.switch.__setitem__(4, lambda c: counts_to_deg(c)[4] < k["A5"]["angle"])); ok("  之後 A5 會自動校正", isinstance(res, list) and e < .3, (res, e)); r.close()
-k, back, t = roll(lambda a: False); ok("A5 沒有開關會說明並回原點", back and k == {} and "A5" in homing.missing(t), k)
+k, back, _ = roll(lambda a: a < -30); ok("A5 自轉找到開關 (反方向也找得到)", back and k["A5"]["sensor"] == 5 and k["A5"]["dir"] == -1 and abs(k["A5"]["angle"] + 30) < .3 and "rough" not in k["A5"] and -92 < k["A5"]["pose"][3] < -91, k)
+s, r, res, e = cal([0, 0, 0, 2, 5], dict(k), lambda s, r: s.switch.__setitem__(slice(3, 5), [lambda c: counts_to_deg(c)[3] < -94.3, lambda c: counts_to_deg(c)[3] < -93.64 or counts_to_deg(c)[3] < -91 and counts_to_deg(c)[4] < k["A5"]["angle"]])); ok("  之後 A5 會自動校正", isinstance(res, list) and e < .3, (res, e)); r.close()
+k, back, t = roll(lambda a: False); ok("A5 沒有開關會說明並回原點", back and "A5" not in k and "A5" in homing.missing(t), k)
 (homing.ROLL_SPEED, homing.ROLL), homing.FILE = _v, _f
 s, r = new(); r.zero(); r.enable(); R = s.registers["encoder position 5"]; _rd = R.read; n5 = [0]
 def dead():

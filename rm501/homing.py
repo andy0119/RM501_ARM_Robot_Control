@@ -18,12 +18,13 @@ BACK = 3.0                  # 碰到後退開幾度
 FAST, SLOW = 2.0, 0.5       # 第一次、之後碰感測器的速度 (度/秒)
 TRAVEL = 0.2                # 其他移動最快的速度比例 (真機)
 QUICK, QUICK_TRAVEL = 5.0, 0.4      # 感測器位置記住之後，第一次碰和其他移動改用的速度
+LEAST = 0.2                 # 校正時移動的最低速度比例 (2 度/秒)。面板速度調很低時，整個校正要十幾分鐘
 # 真機量到：5 號開關是 A4 的，A5 轉到哪裡都在同一個 A4 角度觸發。4 號開關是 A5 的：手腕放到最低時，
 # 只有 A5 在約 3~21 度之間才碰得到，其他角度手腕頂到底也不會觸發。
 # 所以先用 5 號校正 A4，再把 A4 停在 5 號觸發點附近，左右轉 A5，取 4 號觸發範圍的中間當作 A5 的位置
 ROLL, NEAR, ROLL_SPEED = 40.0, 25.0, 6.0    # 找的時候、記住之後左右各掃幾度，幾度/秒
 HEIGHTS = (0.25, 0.1, -0.05, -0.2)      # A4 命令比 5 號觸發點高幾度，由高往低試。再低 1 度就頂到底了
-WIDE, SAME = 30.0, 2.0                  # 觸發範圍最寬幾度 (真機約 19)、左右兩次的中間點最多差幾度
+WIDE, SAME = 30.0, 4.0                  # 觸發範圍最寬幾度 (真機約 19)、左右兩次的中間點最多差幾度 (齒輪間隙，真機約 2)
 ALIGNED = 1.5               # 找 A5 前，A4 和上次對準的位置最多差幾度；差太多代表歸零時沒對準，A5 也不可信
 WRIST = 3.0                 # 手腕摩擦大，第一次碰最快幾度/秒，太快會跟不上而斷電 (真機遇過)
 AGREE = 0.5                 # 兩次慢碰的位置最多差幾度
@@ -132,7 +133,7 @@ class Homing:
 
     def _travel(self, q):
         check_limits(q[:3] + [max(q[3], C.QMIN[3])] + q[4:])       # 手腕開關在 A4 極限外一點點，_go 只放寬 MARGIN 度
-        self._go(q, min(self.r.override, self.travel) if self.real else self.r.override)
+        self._go(q, min(max(self.r.override, LEAST), self.travel) if self.real else self.r.override)
 
     def _remove(self, i, on):
         with self.r._lock:

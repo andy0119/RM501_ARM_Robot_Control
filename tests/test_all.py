@@ -174,7 +174,7 @@ open(fn, "w").write(json.dumps({"steps": [dict(type="move", q=[10, -45, -55, -70
 ok("舊版 json 轉成文字", P.load(fn).split("\n")[:4] == ["PTP A1 10, A2 -45, A3 -55, A4 -70, A5 5, V 50", "TABLE X 5, Y -6", "GRIP TRUE", "WAIT 1.5"])
 open(fn, "w").write("{bad"); err("壞掉的檔案", lambda: P.load(fn), P.PathError)
 ok("記錄的位置可以再走回來", P.ptp_text([-10, -50, -60, -70, 0]) == "PTP A1 -10, A2 -50, A3 -60, A4 -70, A5 0" and near(P.check(P.ptp_text(Q2) + "\n" + P.tip_text(Q2), Z)[1]["q"], Q2, .1))
-C.GRIP_SEC = .4; s, r = new(); G = lambda: (s.registers["Mod6/Motor"].read(), s.registers["開關"].read())
+ok("真機夾爪方向是反的，設定要開著", C.GRIP_REVERSE); C.GRIP_REVERSE = False; C.GRIP_SEC = .4; s, r = new(); G = lambda: (s.registers["Mod6/Motor"].read(), s.registers["開關"].read())
 err("夾爪：未啟用不能動", lambda: r.gripper(True), RobotError, "開啟馬達"); r.enable()
 r.gripper(True, wait=False); time.sleep(.1); a = G(); time.sleep(.5); ok("GRIP TRUE：通電、方向 TRUE、時間到斷電", a == (True, True) and not G()[0] and r.grip is True, a)
 r.gripper(False, wait=False); time.sleep(.1); ok("GRIP FALSE：方向 FALSE", G() == (True, False)); r.disable(); ok("  停止時夾爪立刻斷電", not G()[0]); r.enable()

@@ -69,7 +69,7 @@ XY_LIMIT = [2000, 2000]               # 離歸零點最遠 +- counts，量過行
 XY_REVERSE = [False, False]           # 方向相反時改 True
 
 # --- 夾爪 (電動馬達，不會自己停) ---
-GRIP_REVERSE = False                  # GRIP TRUE 應該是夾緊。實測相反時改 True
+GRIP_REVERSE = True                   # GRIP TRUE 應該是夾緊。2026-12-22 真機實測方向相反，所以是 True
 GRIP_SEC = 1.0                        # 每次通電幾秒後自動斷電，避免馬達過熱
 GRIP_HOLD = False                     # 斷電後夾不住東西才改 True：GRIP TRUE 會一直通電，直到 FALSE 或 OFF
 

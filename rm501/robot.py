@@ -15,7 +15,25 @@ class RobotError(RuntimeError):
     pass
 
 
+class Dropout:
+    """4、5 號編碼器斷訊：命令一直在走，計數卻只差 1、2 來回跳 (A、B 相少一相)。這時馬達其實在轉，要立刻斷電。"""
+    TIME, FLIPS, MOVE = 0.4, 4, 40      # 看多久 (秒)、至少跳幾次、命令至少走幾 counts
+
+    def __init__(self):
+        self.h = []
+
+    def add(self, t, enc, ref):
+        """回傳斷訊的馬達編號 (4 或 5)，正常是 None。"""
+        self.h = [x for x in self.h if t - x[0] <= self.TIME] + [(t, enc[3:5], ref[3:5])]
+        for k in (0, 1):
+            e, c = [x[1][k] for x in self.h], [x[2][k] for x in self.h]
+            if max(e) - min(e) <= 2 and max(c) - min(c) >= self.MOVE and sum(a != b for a, b in zip(e, e[1:])) >= self.FLIPS:
+                return k + 4
+
+
 class Robot:
+    NEXT = 3.0      # 手腕兩個開關裝在一起，一個碰到後另一個最多再走幾度
+
     def __init__(self, simulate=False, session=None):
         if session is None:
             if simulate:
@@ -32,6 +50,7 @@ class Robot:
         self.tgt, self.pwm = list(self.fb), [0] * 5
         self.sensor, self.period = [False] * 5, 0.0
         self.fixed = self.watch = self.hit = None   # 自動校正用：固定速度、要看的感測器、觸發時的編碼器
+        self.drop, self.other = Dropout(), None
         self.grip, self._grip_end = None, None     # True 夾緊 / False 打開 / None 還沒動過
         self._lock, self._stop = threading.RLock(), threading.Event()
         self._thread = threading.Thread(target=self._loop, daemon=True)
@@ -71,9 +90,20 @@ class Robot:
         if not self.enabled:
             self.fb, self.pwm = counts_to_deg(enc), [0] * 5
             self.core.sync(self.fb)
+            self.drop.h = []
             return
-        if self.watch is not None and self.hit is None and self.go and self.hw.sensors()[self.watch]:
-            self._touched(enc)
+        if self.watch is not None and self.hit is None and self.go:
+            s = self.hw.sensors()
+            if s[self.watch]:
+                self._touched(enc)
+            elif self.watch > 2 and s[7 - self.watch]:      # 手腕另一個開關先碰到：再走一點點還沒碰到就停，不要頂到底
+                q = counts_to_deg(enc)[3:]
+                self.other = self.other or q
+                if max(abs(a - b) for a, b in zip(q, self.other)) > self.NEXT:
+                    self.go, self.hit, self.watch = False, [], None
+        bad = self.drop.add(time.monotonic(), enc, deg_to_counts(self.core.ref))
+        if bad:
+            self.core.fault = tr("%d 號馬達的編碼器斷訊，已斷電。請檢查編碼器接頭和線") % bad
         if dt > C.MAX_GAP:
             self.core.fault = tr("控制迴圈中斷 %.2f 秒，電腦或網路太慢") % dt
         self.fb, self.pwm = self.core.step(enc, self.tgt, self.go,

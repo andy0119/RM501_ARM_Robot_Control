@@ -17,6 +17,7 @@ BEFORE = 15.0               # 先快走到觸發點前幾度，再開始慢慢�
 BACK = 3.0                  # 碰到後退開幾度
 FAST, SLOW = 2.0, 0.5       # 第一次、之後碰感測器的速度 (度/秒)
 TRAVEL = 0.2                # 其他移動最快的速度比例 (真機)
+QUICK, QUICK_TRAVEL = 5.0, 0.4      # 感測器位置記住之後，第一次碰和其他移動改用的速度
 AGREE = 0.5                 # 兩次慢碰的位置最多差幾度
 
 # 每個角度增加 1 度時，A1~A5 各變幾度。4、5 號馬達在差動機構上，轉一顆會同時動到 A4 和 A5
@@ -83,6 +84,7 @@ def practice(sim, skew=None):
 class Homing:
     def __init__(self, robot, table, stopped=lambda: False, say=lambda t: None, real=True):
         self.r, self.table, self.stopped, self.say, self.real = robot, table, stopped, say, real
+        self.fast, self.travel = FAST, TRAVEL
 
     def _go(self, q, speed, watch=None):
         """走到 q。watch = 感測器 (0~4)，觸發就停並回傳那時的編碼器，沒觸發回傳 None。"""
@@ -93,8 +95,8 @@ class Homing:
             if self.stopped():
                 raise HomingError(tr("已停止"))
             check_clearance(r.core.ref, q)
-            r.fixed, r.watch, r.hit = speed, watch, None
-            r.core.loose, r.core.follow = MARGIN + 1, 3.0 if watch is not None else None
+            r.fixed, r.watch, r.hit, r.other = speed, watch, None, None
+            r.core.loose, r.core.follow = MARGIN + 1, None if watch is None else 3.0 if watch < 3 else 1.5
             r.core.plan(q)
             r.tgt, r.go, r.core.moving = list(q), True, True
         still = 0
@@ -104,7 +106,7 @@ class Homing:
                 if not r.enabled:
                     raise HomingError(r.fault or tr("馬達已關閉，校正中止"))
                 if r.hit is not None:
-                    return r.hit
+                    return r.hit or None
                 if self.stopped() or not r.go:
                     raise HomingError(tr("已停止"))
                 still = 0 if r.core.moving else still + 1
@@ -112,7 +114,7 @@ class Homing:
 
     def _travel(self, q):
         check_limits(q)
-        self._go(q, min(self.r.override, TRAVEL) if self.real else self.r.override)
+        self._go(q, min(self.r.override, self.travel) if self.real else self.r.override)
 
     def _remove(self, i, on):
         with self.r._lock:
@@ -127,19 +129,21 @@ class Homing:
         near = at(e["pose"], name, e["angle"] - d * BEFORE)
         far = at(e["pose"], name, e["angle"] + d * MARGIN)
         check_clearance(near, far)          # 出發前就先確認整段都安全
+        if i > 2:       # 手腕兩顆馬達要一起動，另一個開關先碰到時不能讓 FPGA 切掉它的馬達
+            self._remove(7 - i, True)
         self._remove(i, self._pressed(i))   # 一開始就壓著的話，要先略過才退得開
         self._travel(near)
         if self._pressed(i):
             raise HomingError(tr("感測器 %d 在不該觸發的地方觸發。原點可能差太多，或感測器有問題") % (i + 1))
         self._remove(i, False)
         got = []
-        for v in (FAST, SLOW, SLOW):
+        for v in (self.fast, SLOW, SLOW):
             hit = self._go(far, v / C.VMAX[i], i)
             if hit is None:
                 raise HomingError(tr("走到底都沒有碰到感測器 %d。原點可能差超過 %.0f 度，或感測器沒有訊號") % (i + 1, MARGIN))
             got.append(coords(hit)[name])
             # 觸發時控制迴圈已經開啟略過，否則 FPGA 斷電，這一軸退不開
-            self._go(at(r.command(), name, got[-1] - d * BACK), FAST / C.VMAX[i])
+            self._go(at(r.command(), name, got[-1] - d * BACK), self.fast / C.VMAX[i])
             if self._pressed(i):
                 raise HomingError(tr("退開後感測器 %d 還是觸發，校正中止") % (i + 1))
             self._remove(i, False)
@@ -156,18 +160,22 @@ class Homing:
 
     def run(self, learn=False):
         """回傳 [(感測器編號, 角度名稱, 修正了幾度)]。結束時手臂在原點姿勢，馬達開著。
-        learn=True：手臂已經精準歸零，不改原點，而是記住感測器在哪裡。全部成功才存檔。"""
+        learn=True：手臂已經精準歸零。位置已量過的照常校正，概略的 (rough) 不改原點，而是記住感測器在哪裡。量到一個就存一個。"""
         r, res = self.r, []
+        if not learn:       # 位置已在真機上量過才加快。最後兩次慢碰不變，準度才不會變差
+            self.fast, self.travel = QUICK, QUICK_TRAVEL
         if not self.table:
             raise HomingError(tr("還沒有感測器資料，請先執行 5_sensor_test.py"))
         try:
             self._travel(C.HOME_POSE)
             for k in sorted(self.table):
                 self.say(tr("自動校正：感測器 %s") % k)
-                res.append((int(k), *self._axis(int(k) - 1, self.table[k], learn)))
+                res.append((int(k), *self._axis(int(k) - 1, self.table[k], learn and bool(self.table[k].get("rough")))))
+                if learn:
+                    save({k: self.table[k]})        # 量到一個就存一個
                 self._travel(C.HOME_POSE)
-            if learn:
-                save(self.table)
+                if k in "45":
+                    self._remove(7 - int(k) + 1, False)
         finally:
             with r._lock:
                 r.go = False

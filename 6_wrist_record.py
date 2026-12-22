@@ -26,13 +26,22 @@ class Dropout:
         return max(vs) - min(vs) <= 2 and sum(abs(a - b) for a, b in zip(vs, vs[1:])) >= FLIPS
 
 
-def record(session, folder, seconds=900, show=print):
+def record(session, folder, seconds=900, show=print, wait=1800):
     R = session.registers
     each = lambda n: [find(R, n % i) for i in range(1, 6)]
     enc, idx, power = each("encoder position %d"), each("Mod%d/Encoder Index"), each("emergency button%d")
     rec, drop, bad, was = Recorder(), [Dropout() for _ in range(5)], [], [False] * 5
     os.makedirs(folder, exist_ok=True)
     name = os.path.join(folder, "wrist_" + time.strftime("%Y%m%d_%H%M%S"))
+    if any(p.read() for p in power):
+        show("馬達還開著。請先扶好手臂，再按面板上方的「馬達」關閉，關了就會自動開始。", flush=True)
+        end = time.time() + wait
+        while any(p.read() for p in power):
+            if time.time() > end:
+                show("等太久，結束。")
+                return rec, bad
+            time.sleep(0.2)
+    show("開始記錄，請慢慢轉手腕。", flush=True)
     t0 = shown = time.time()
     last = None
     try:

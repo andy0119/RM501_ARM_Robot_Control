@@ -305,6 +305,7 @@ ok("感測器：接點彈跳只算一次", rec.bounces[0] == 1 and sum(len(v) fo
 # --- 自動校正原點 ---
 from rm501 import homing
 import tempfile
+from rm501.core import counts_to_deg
 _h = homing.FAST, homing.SLOW, C.VMAX, C.AMAX
 homing.FAST, homing.SLOW, C.VMAX, C.AMAX = 8.0, 3.0, [18.0] * 5, [80.0] * 5
 _demo = homing.DEMO
@@ -330,6 +331,23 @@ _f, homing.FILE = homing.FILE, os.path.join(tempfile.mkdtemp(), "homing.json")
 s, r = new(); homing.practice(s, [0.0] * 5); r.zero(); r.enable(); near1 = {"1": dict(homing.DEMO["1"], angle=26.0, pose=[26, 0, 0, -90, 0], rough=True)}
 homing.Homing(r, near1, real=False).run(learn=True); k = homing.load()["1"]
 ok("手臂自己碰感測器記住位置，原點不變", abs(k["angle"] - 30) < .2 and "rough" not in k and r.hw.offset == [0] * 5 and abs(k["pose"][0] - 30) < .2, k); r.close(); homing.FILE = _f
+homing.FILE = os.path.join(tempfile.mkdtemp(), "homing.json"); s, r = new(); homing.practice(s, [0.0] * 5)
+for i in (3, 4): s.switch[i] = lambda e, i=i: counts_to_deg(e)[3] < -96 - (i - 3) * .4       # 真機：手腕兩個開關裝在同一處，在原點下方
+r.zero(); r.enable(); wr = {k: dict(coord="A4", dir=-1, angle=-91.0, pose=[0, 0, 0, -91, 0], rough=True) for k in "45"}; homing.Homing(r, wr, real=False).run(learn=True); k = homing.load()
+ok("手腕：兩個開關各自碰、各自記住", abs(k["4"]["angle"] + 96) < .3 and abs(k["5"]["angle"] + 96.4) < .3 and abs(r.fb[3] + 90) < .5 and r.enabled and not any(x.read() for x in r.hw.remove), k); r.close()
+os.remove(homing.FILE); s, r = new(); homing.practice(s, [0.0] * 5); s.switch[3], s.switch[4] = (lambda e: counts_to_deg(e)[3] < -93), None; r.zero(); r.enable(); low = [0]
+_w = r.hw.write; r.hw.write = lambda p: (_w(p), low.__setitem__(0, min(low[0], r.fb[3])))
+for k in wr.values(): k.update(rough=True, angle=-91.0)
+try: homing.Homing(r, wr, real=False).run(learn=True); e = None
+except homing.HomingError as x: e = x
+k = homing.load(); ok("手腕：另一個開關沒訊號，超過 3 度就停，已量到的有存", e and "感測器 5" in str(e) and list(k) == ["4"] and -97.5 < low[0] < -95, (e, low)); r.close(); homing.FILE = _f
+s, r = new(); r.zero(); r.enable(); R = s.registers["encoder position 5"]; _rd = R.read; n5 = [0]
+def dead():
+    n5[0] += 1; return n5[0] // 2 % 2
+R.read = dead
+try: r.move_joints([0, 0, 0, -60, 0]); e = None
+except Exception as x: e = x
+ok("5 號編碼器斷訊會立刻斷電", e and "斷訊" in str(e) and not r.enabled and abs(s.pos[4]) < 800, (e, s.pos[4])); R.read = _rd; r.close()
 def dead(s, r): s.switch[0] = lambda c: False
 s, r, res, e = cal([0] * 5, A1, dead); ok("自動校正：感測器沒訊號會停", "沒有碰到" in str(res) and not r.go and r.fixed is None, res); r.close()
 def held(s, r): s.switch[0] = lambda c: True

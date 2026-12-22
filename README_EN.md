@@ -17,7 +17,7 @@ A Python control system for the Mitsubishi RM-501 5-axis arm, its electric gripp
 
 ## Try it in simulation first (no arm needed)
 
-1. Install Python 3 (64-bit) and tick **Add Python to PATH**
+1. Double-click `0_install.exe`. It installs Python and the packages (skipping what is already there) and checks the NI and camera drivers. It does not touch the arm and does not install or change LabVIEW or the NI driver. You can also install Python 3 (64-bit) yourself and tick **Add Python to PATH**
 2. Put the whole folder at `C:\RM501_Python`. Avoid non-English characters in the path
 3. Type `cmd` in the folder's address bar, press Enter, and run:
 

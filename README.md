@@ -17,7 +17,7 @@
 
 ## 先用模擬玩玩看（不接手臂）
 
-1. 安裝 Python 3（64 位元），勾選 **Add Python to PATH**
+1. 按兩下 `0_install.exe`，會自動安裝 Python 和需要的套件（已經有的會略過），並檢查 NI 和相機驅動。不會動到手臂，也不會安裝或修改 LabVIEW 和 NI 驅動。也可以自己安裝 Python 3（64 位元），勾選 **Add Python to PATH**
 2. 把整個資料夾放到 `C:\RM501_Python`，路徑不要有中文
 3. 在資料夾的網址列輸入 `cmd` 按 Enter，執行：
 

@@ -52,19 +52,11 @@ def check_driver():
 def open_session(bitfile, run=True):
     nifpga = _load_nifpga()
     try:
-        s = nifpga.Session(bitfile, C.RESOURCE, no_run=True)
+        # NI-RIO 16 沒有 GetFpgaViState，不能查有沒有在跑，由 Open 處理啟動。
+        # 看門狗傳入 run=False，只附加到現有的工作階段，不啟動 VI。
+        return nifpga.Session(bitfile, C.RESOURCE, no_run=not run)
     except nifpga.LibraryNotFoundError as exc:
         raise RuntimeError(DRIVER_HELP) from exc
-    if run:
-        start(s)
-    return s
-
-
-def start(s):
-    """已經在跑就不要重來，編碼器的位置才會保留。"""
-    state = getattr(s.fpga_vi_state, "name", s.fpga_vi_state)
-    if state != "Running":
-        s.run()
 
 
 class ArmFpga:

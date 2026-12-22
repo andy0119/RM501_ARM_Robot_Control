@@ -805,6 +805,8 @@ class Pendant:
                 ask += tr("\n3. 馬達電源已打開，手臂大致擺在原點姿勢 (差 %.0f 度以內)：") % homing.MARGIN + C.HOME_TEXT
             if learn:
                 ask = tr("第一次執行：手臂會自己碰感測器，記住它們的位置，原點不變。\n剛才歸零時有精準對準標記嗎？之後的校正都以它為準。\n\n") + ask + tr("\n3. 馬達電源已打開")
+            if table.get("A5", {}).get("rough"):
+                ask += tr("\n4. 夾爪會自轉，左右各 %.0f 度找開關。相機線和夾爪線夠長、不會纏到") % homing.ROLL
             if left:
                 ask += tr("\n\n這幾軸沒有感測器資料，不會校正：") + ", ".join(left)
             if not messagebox.askyesno(tr("自動校正"), ask + tr("\n\n開始？")):
@@ -826,7 +828,8 @@ class Pendant:
                     r.enable()
                 res = homing.Homing(r, table, halt.is_set, self.homing_step, not self.sim).run(learn)
                 if learn:
-                    self.homing_done = tr("已記住感測器位置：") + "  ".join("%s %.2f°" % (n, table[str(k)]["angle"]) for k, n, _ in res)
+                    self.homing_done = tr("已記住感測器位置：") + "  ".join("%s %.2f°" % (n, table[str(k)]["angle"]) for k, n, _ in res) + (
+                        tr("  A5 沒有碰到開關，只能手動對準") if "A5" in homing.missing(table) else "")
                     return
                 self.homed = not (left and rough)
                 self.homing_done = tr("自動校正完成。修正：") + "  ".join("%s %+.2f°" % (n, d) for _, n, d in res) + (

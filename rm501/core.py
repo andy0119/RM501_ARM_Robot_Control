@@ -7,16 +7,19 @@ CPD = 160.0        # 1~3 軸 counts/度
 CPW = 213.33       # 4、5 軸 counts/度 (差動機構)
 
 
+S1 = -1 if C.A1_REVERSE else 1
+
+
 def counts_to_deg(e):
     """編碼器從原點姿勢開始算，所以要加上 HOME_POSE。"""
-    q = [e[0] / CPD, e[1] / CPD, e[2] / CPD, -(e[3] - e[4]) / CPW, -(e[3] + e[4]) / CPW]
+    q = [S1 * e[0] / CPD, e[1] / CPD, e[2] / CPD, -(e[3] - e[4]) / CPW, -(e[3] + e[4]) / CPW]
     return [a + b for a, b in zip(q, C.HOME_POSE)]
 
 
 def deg_to_counts(q):
     q = [a - b for a, b in zip(q, C.HOME_POSE)]
     h = CPW / 2
-    return [q[0] * CPD, q[1] * CPD, q[2] * CPD,
+    return [S1 * q[0] * CPD, q[1] * CPD, q[2] * CPD,
             -(q[4] + q[3]) * h, -(q[4] - q[3]) * h]
 
 

@@ -341,6 +341,17 @@ for k in wr.values(): k.update(rough=True, angle=-91.0)
 try: homing.Homing(r, wr, real=False).run(learn=True); e = None
 except homing.HomingError as x: e = x
 k = homing.load(); ok("手腕：另一個開關沒訊號，超過 3 度就停，已量到的有存", e and "感測器 5" in str(e) and list(k) == ["4"] and -97.5 < low[0] < -95, (e, low)); r.close(); homing.FILE = _f
+def roll(sw):
+    """手腕兩個開關裝在 A4 下方，再加上 A5 自轉的開關。回傳 (存檔的資料, 有沒有回到原點且馬達開著)。"""
+    homing.FILE = os.path.join(tempfile.mkdtemp(), "homing.json"); s, r = new(); homing.practice(s, [0.0] * 5); t = {"A5": dict(coord="A5", dir=1, angle=0.0, pose=[0, 0, 0, -60, 0], rough=True)}
+    s.switch[3], s.switch[4] = (lambda e: counts_to_deg(e)[3] < -96), (lambda e: counts_to_deg(e)[3] < -96.4 or sw(counts_to_deg(e)[4]))
+    homing.save(t); r.zero(); r.enable(); res = homing.Homing(r, t, real=False).run(learn=True); back = r.enabled and max(abs(a - b) for a, b in zip(r.fb, C.HOME_POSE)) < .5 and not any(x.read() for x in r.hw.remove); r.close()
+    return homing.load(), back, t
+_v, homing.ROLL_SPEED, homing.ROLL = (homing.ROLL_SPEED, homing.ROLL), 16.0, 50.0
+k, back, _ = roll(lambda a: a < -30); ok("A5 自轉找到開關 (反方向也找得到)", back and k["A5"]["sensor"] == 5 and k["A5"]["dir"] == -1 and abs(k["A5"]["angle"] + 30) < .3 and "rough" not in k["A5"], k)
+s, r, res, e = cal([0, 0, 0, 0, 5], dict(k), lambda s, r: s.switch.__setitem__(4, lambda c: counts_to_deg(c)[4] < k["A5"]["angle"])); ok("  之後 A5 會自動校正", isinstance(res, list) and e < .3, (res, e)); r.close()
+k, back, t = roll(lambda a: False); ok("A5 沒有開關會說明並回原點", back and k == {} and "A5" in homing.missing(t), k)
+(homing.ROLL_SPEED, homing.ROLL), homing.FILE = _v, _f
 s, r = new(); r.zero(); r.enable(); R = s.registers["encoder position 5"]; _rd = R.read; n5 = [0]
 def dead():
     n5[0] += 1; return n5[0] // 2 % 2
@@ -355,7 +366,7 @@ s, r, res, e = cal([0] * 5, A1, held); ok("自動校正：感測器一直觸發�
 def noisy(s, r):
     k = [0, False]
     def f(c):
-        on = c[0] / 160 > 30 + 3 * k[0]; k[0] += k[1] and not on; k[1] = on
+        on = counts_to_deg(c)[0] > 30 + 3 * k[0]; k[0] += k[1] and not on; k[1] = on
         return on
     s.switch[0] = f
 s, r, res, e = cal([0] * 5, A1, noisy); ok("自動校正：觸發位置飄掉會停", "不一樣" in str(res), res); r.close()

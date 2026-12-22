@@ -51,6 +51,7 @@ class Robot:
         self.sensor, self.period = [False] * 5, 0.0
         self.fixed = self.watch = self.hit = None   # 自動校正用：固定速度、要看的感測器、觸發時的編碼器
         self.drop, self.other = Dropout(), None
+        self.any, self.by = False, None             # 手腕兩個開關任一個都停、這次碰到的是哪個
         self.grip, self._grip_end = None, None     # True 夾緊 / False 打開 / None 還沒動過
         self._lock, self._stop = threading.RLock(), threading.Event()
         self._thread = threading.Thread(target=self._loop, daemon=True)
@@ -99,7 +100,10 @@ class Robot:
             elif self.watch > 2 and s[7 - self.watch]:      # 手腕另一個開關先碰到：再走一點點還沒碰到就停，不要頂到底
                 q = counts_to_deg(enc)[3:]
                 self.other = self.other or q
-                if max(abs(a - b) for a, b in zip(q, self.other)) > self.NEXT:
+                if self.any:                                # 還不知道是哪個開關，碰到哪個算哪個
+                    self.watch = 7 - self.watch
+                    self._touched(enc)
+                elif max(abs(a - b) for a, b in zip(q, self.other)) > self.NEXT:
                     self.go, self.hit, self.watch = False, [], None
         bad = self.drop.add(time.monotonic(), enc, deg_to_counts(self.core.ref))
         if bad:
@@ -120,7 +124,7 @@ class Robot:
         for j in (i,) if i < 3 else (3, 4):
             self.core.ref[j] = fb[j]
         self.core.vel, self.core.moving = [0.0] * 5, False
-        self.tgt, self.go, self.hit, self.watch = list(self.core.ref), False, list(enc), None
+        self.tgt, self.go, self.hit, self.watch, self.by = list(self.core.ref), False, list(enc), None, i
         self.hw.remove[i].write(True)
 
     # ---------- 指令 ----------

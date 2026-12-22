@@ -18,6 +18,7 @@ BACK = 3.0                  # 碰到後退開幾度
 FAST, SLOW = 2.0, 0.5       # 第一次、之後碰感測器的速度 (度/秒)
 TRAVEL = 0.2                # 其他移動最快的速度比例 (真機)
 QUICK, QUICK_TRAVEL = 5.0, 0.4      # 感測器位置記住之後，第一次碰和其他移動改用的速度
+ROLL, ROLL_SPEED, LIFT = 120.0, 5.0, -60.0     # A5 自轉找開關：左右各幾度、幾度/秒、先把 A4 抬到幾度離開開關
 AGREE = 0.5                 # 兩次慢碰的位置最多差幾度
 
 # 每個角度增加 1 度時，A1~A5 各變幾度。4、5 號馬達在差動機構上，轉一顆會同時動到 A4 和 A5
@@ -57,7 +58,7 @@ def load():
         raise HomingError(tr("homing.json 讀不懂：%s") % e)
     try:
         for k, e in data.items():
-            if k not in "12345" or e["coord"] not in UNIT or e["dir"] not in (1, -1) or len(e["pose"]) != 5:
+            if (k not in ("1", "2", "3", "4", "5") and (k, e["coord"]) != ("A5", "A5")) or int(e.get("sensor", 4)) not in (4, 5) or e["coord"] not in UNIT or e["dir"] not in (1, -1) or len(e["pose"]) != 5:
                 raise ValueError(k)
             float(e["angle"]), [float(v) for v in e["pose"]]
     except (KeyError, TypeError, ValueError, AttributeError) as e:
@@ -79,6 +80,13 @@ def practice(sim, skew=None):
         sim.org = deg_to_counts([a + b for a, b in zip(C.HOME_POSE, skew or [0.0] * 5)])
     for k, e in DEMO.items():
         sim.switch[int(k) - 1] = lambda enc, e=e: (coords(enc)[e["coord"]] - e["angle"]) * e["dir"] > 0
+
+
+def forget(k):
+    data = load()
+    if data.pop(k, None):
+        with open(FILE, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=1, sort_keys=True)
 
 
 class Homing:
@@ -158,6 +166,26 @@ class Homing:
             r.shift([u * err for u in UNIT[name]])
         return name, err
 
+    def _roll(self):
+        """A5 慢慢自轉，左右各 ROLL 度，看 4、5 號開關哪個會觸發。回傳概略的觸發資料，都沒碰到回傳 None。"""
+        r, up = self.r, [0.0, 0.0, 0.0, LIFT, 0.0]
+        self._travel(up)
+        if self._pressed(3) or self._pressed(4):
+            raise HomingError(tr("感測器 %d 在不該觸發的地方觸發。原點可能差太多，或感測器有問題") % (4 if self._pressed(3) else 5))
+        for d in (1, -1):
+            r.any = True
+            try:
+                hit = self._go(up[:4] + [d * ROLL], ROLL_SPEED / C.VMAX[4], 3)
+            finally:
+                r.any = False
+            if hit:
+                self._remove(3, True)
+                self._remove(4, True)
+                a = coords(hit)["A5"]
+                self._go(up[:4] + [a - d * BACK], ROLL_SPEED / C.VMAX[4])
+                return dict(coord="A5", sensor=r.by + 1, dir=d, angle=a, pose=up[:4] + [a], rough=True)
+        self._travel(up)
+
     def run(self, learn=False):
         """回傳 [(感測器編號, 角度名稱, 修正了幾度)]。結束時手臂在原點姿勢，馬達開著。
         learn=True：手臂已經精準歸零。位置已量過的照常校正，概略的 (rough) 不改原點，而是記住感測器在哪裡。量到一個就存一個。"""
@@ -169,13 +197,22 @@ class Homing:
         try:
             self._travel(C.HOME_POSE)
             for k in sorted(self.table):
+                if k == "A5" and learn and self.table[k].get("rough"):
+                    self.say(tr("自動校正：A5 自轉找開關"))
+                    self.table[k] = self._roll()
+                    if not self.table[k]:               # 轉過了沒有開關，之後不再找
+                        del self.table[k]
+                        forget(k)
+                        self._travel(C.HOME_POSE)
+                        continue
                 self.say(tr("自動校正：感測器 %s") % k)
-                res.append((int(k), *self._axis(int(k) - 1, self.table[k], learn and bool(self.table[k].get("rough")))))
+                i = int(self.table[k].get("sensor", k)) - 1
+                res.append((int(k) if k.isdigit() else k, *self._axis(i, self.table[k], learn and bool(self.table[k].get("rough")))))
                 if learn:
                     save({k: self.table[k]})        # 量到一個就存一個
                 self._travel(C.HOME_POSE)
-                if k in "45":
-                    self._remove(7 - int(k) + 1, False)
+                if i > 2:
+                    self._remove(7 - i, False)
         finally:
             with r._lock:
                 r.go = False

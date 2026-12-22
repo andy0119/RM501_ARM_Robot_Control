@@ -471,5 +471,8 @@
  "\n3. 馬達電源已打開": "\n3. Motor power is on",
  "已記住感測器位置：": "Sensor positions recorded: ",
  "%d 號馬達的編碼器斷訊，已斷電。請檢查編碼器接頭和線": "Encoder %d dropped out, motors cut. Check its connector and cable",
+ "\n4. 夾爪會自轉，左右各 %.0f 度找開關。相機線和夾爪線夠長、不會纏到": "\n4. The gripper rolls %.0f degrees each way to find a switch. Camera and gripper cables are long enough and will not tangle",
+ "  A5 沒有碰到開關，只能手動對準": "  A5 found no switch; align it by hand",
+ "自動校正：A5 自轉找開關": "Auto cal: rolling A5 to find a switch",
  "自動校正中": "Auto calibrating"
 }

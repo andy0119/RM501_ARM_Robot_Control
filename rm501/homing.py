@@ -19,10 +19,12 @@ FAST, SLOW = 2.0, 0.5       # 第一次、之後碰感測器的速度 (度/秒)
 TRAVEL = 0.2                # 其他移動最快的速度比例 (真機)
 QUICK, QUICK_TRAVEL = 5.0, 0.4      # 感測器位置記住之後，第一次碰和其他移動改用的速度
 # A5 沒有自己的極限開關，但轉到某個角度時 4 號開關會早約 0.7 度觸發 (真機量到)。
-# 所以把 A4 放在 4 號觸發點上方一點點，左右掃過去，取觸發範圍的中間當作 A5 的位置
-ROLL, ROLL_SPEED = 40.0, 4.0            # 左右各掃幾度、幾度/秒
+# 量 4、5 號開關時 A5 要轉開 (pose 的 A5 = -40)，不然 A5 歪一點就會量錯 A4。
+# 找 A5 時把 A4 放在 4 號觸發點上方一點點，左右掃過去，取觸發範圍的中間當作 A5 的位置
+ROLL, NEAR, ROLL_SPEED = 40.0, 25.0, 6.0    # 找的時候、記住之後左右各掃幾度，幾度/秒
 HEIGHTS = (0.9, 0.75, 0.6, 0.45, 0.3)   # A4 命令在 4 號觸發點上方幾度，由高往低試
-WIDE, SAME = 15.0, 2.0                  # 觸發範圍最寬幾度、左右兩次的中間點最多差幾度
+WIDE, SAME = 30.0, 2.0                  # 觸發範圍最寬幾度 (真機約 19)、左右兩次的中間點最多差幾度
+ALIGNED = 1.5               # 找 A5 前，A4 和上次對準的位置最多差幾度；差太多代表歸零時沒對準，A5 也不可信
 WRIST = 3.0                 # 手腕摩擦大，第一次碰最快幾度/秒，太快會跟不上而斷電 (真機遇過)
 AGREE = 0.5                 # 兩次慢碰的位置最多差幾度
 
@@ -174,9 +176,9 @@ class Homing:
             r.shift([u * err for u in UNIT[name]])
         return name, err
 
-    def _sweep(self, a4, mid):
+    def _sweep(self, a4, mid, roll):
         """A4 停在 a4，A5 左右各掃一次。回傳 (觸發範圍的中間, 要不要再低一點)；太寬或左右不一致時中間是 None。"""
-        ends, got = [max(-ROLL * 1.5, mid - ROLL), min(ROLL * 1.5, mid + ROLL)], []
+        ends, got = [mid - roll, mid + roll], []
         self._go([0.0, 0.0, 0.0, a4, ends[1]], ROLL_SPEED / C.VMAX[4])
         for e in ends:
             t = []
@@ -197,13 +199,13 @@ class Homing:
         self._remove(4, True)
         mid = None
         for h in HEIGHTS if learn else (e["height"],):
-            mid, more = self._sweep(top + h, 0.0 if learn else e["angle"])
+            mid, more = self._sweep(top + h, *((0.0, ROLL) if learn else (e["angle"], NEAR)))
             if mid is not None or not more:
                 break
         self._go(C.HOME_POSE, ROLL_SPEED / C.VMAX[4])
         self._remove(3, False)
         self._remove(4, False)
-        if learn:
+        if learn and (mid is not None or more):     # 有觸發但不清楚時不算「沒有開關」，走下面的中止
             return None if mid is None else dict(coord="A5", sensor=4, dir=1, height=h, angle=round(mid, 3), pose=[0.0, 0.0, 0.0, round(top + h, 2), round(mid, 2)])
         if mid is None:
             raise HomingError(tr("A5 自轉時 4 號開關的觸發位置不清楚，校正中止"))
@@ -224,7 +226,8 @@ class Homing:
                 if learn and not rough and not need:
                     continue            # 量過的不用重跑
                 # 位置已在真機上量過才加快。最後兩次慢碰不變，準度才不會變差
-                self.fast, self.travel = (FAST, TRAVEL) if rough else (QUICK, QUICK_TRAVEL)
+                check = learn and bool(self.table[k].pop("check", False) or need)  # 大概位置已經知道，重量時順便看歸零有沒有對準
+                self.fast, self.travel = (FAST, TRAVEL) if rough and not check else (QUICK, QUICK_TRAVEL)
                 if k in ("4", "5", "A5"):
                     self.fast = min(self.fast, WRIST)
                 if k == "A5":
@@ -244,6 +247,8 @@ class Homing:
                 self.say(tr("自動校正：感測器 %s") % k)
                 i = int(k) - 1
                 res.append((int(k), *self._axis(i, self.table[k], rough)))
+                if check and abs(res[-1][2]) > ALIGNED:
+                    raise HomingError(tr("手腕和上次對準的位置差 %.1f 度。請關閉馬達，重新對準原點標記並歸零") % abs(res[-1][2]))
                 if learn:
                     save({k: self.table[k]})        # 量到一個就存一個
                 self._travel(C.HOME_POSE)

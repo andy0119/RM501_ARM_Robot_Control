@@ -476,5 +476,6 @@
  "自動校正：A5 自轉找開關": "Auto cal: rolling A5 to find a switch",
  "A5 要先有 4 號開關的資料": "A5 needs switch 4 to be measured first",
  "A5 自轉時 4 號開關的觸發位置不清楚，校正中止": "Switch 4 did not trigger clearly while rolling A5, calibration stopped",
+ "手腕和上次對準的位置差 %.1f 度。請關閉馬達，重新對準原點標記並歸零": "The wrist is %.1f degrees away from where it was aligned before. Turn the motors off, line up the home marks and zero again",
  "自動校正中": "Auto calibrating"
 }

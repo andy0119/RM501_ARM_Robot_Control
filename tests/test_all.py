@@ -348,7 +348,7 @@ def roll(sw):
     homing.save(t); r.zero(); r.enable(); res = homing.Homing(r, t, real=False).run(learn=True); back = r.enabled and max(abs(a - b) for a, b in zip(r.fb, C.HOME_POSE)) < .5 and not any(x.read() for x in r.hw.remove); r.close()
     return homing.load(), back, t
 _v, homing.ROLL_SPEED, homing.ROLL = (homing.ROLL_SPEED, homing.ROLL), 16.0, 50.0
-k, back, _ = roll(lambda a: a < -30); ok("A5 自轉找到開關 (反方向也找得到)", back and k["A5"]["sensor"] == 5 and k["A5"]["dir"] == -1 and abs(k["A5"]["angle"] + 30) < .3 and "rough" not in k["A5"] and -92 < k["A5"]["pose"][3] < -91, k)
+k, back, _ = roll(lambda a: a < -30); ok("A5 自轉找到開關 (反方向也找得到)", back and k["A5"]["sensor"] == 5 and k["A5"]["dir"] == -1 and abs(k["A5"]["angle"] + 30) < .3 and "rough" not in k["A5"] and -93 < k["A5"]["pose"][3] < -92, k)
 s, r, res, e = cal([0, 0, 0, 2, 5], dict(k), lambda s, r: s.switch.__setitem__(slice(3, 5), [lambda c: counts_to_deg(c)[3] < -94.3, lambda c: counts_to_deg(c)[3] < -93.64 or counts_to_deg(c)[3] < -91 and counts_to_deg(c)[4] < k["A5"]["angle"]])); ok("  之後 A5 會自動校正", isinstance(res, list) and e < .3, (res, e)); r.close()
 k, back, t = roll(lambda a: False); ok("A5 沒有開關會說明並回原點", back and "A5" not in k and "A5" in homing.missing(t), k)
 (homing.ROLL_SPEED, homing.ROLL), homing.FILE = _v, _f

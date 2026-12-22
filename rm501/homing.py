@@ -18,7 +18,8 @@ BACK = 3.0                  # 碰到後退開幾度
 FAST, SLOW = 2.0, 0.5       # 第一次、之後碰感測器的速度 (度/秒)
 TRAVEL = 0.2                # 其他移動最快的速度比例 (真機)
 QUICK, QUICK_TRAVEL = 5.0, 0.4      # 感測器位置記住之後，第一次碰和其他移動改用的速度
-ROLL, ROLL_SPEED, GAP = 120.0, 7.0, 2.0     # A5 自轉找開關：左右各幾度、幾度/秒、A4 停在離開關觸發點幾度的上方
+ROLL, ROLL_SPEED, GAP = 120.0, 7.0, 1.0     # A5 自轉找開關：左右各幾度、幾度/秒、A4 停在離開關觸發點幾度的上方
+WRIST = 3.0                 # 手腕摩擦大，第一次碰最快幾度/秒，太快會跟不上而斷電 (真機遇過)
 AGREE = 0.5                 # 兩次慢碰的位置最多差幾度
 
 # 每個角度增加 1 度時，A1~A5 各變幾度。4、5 號馬達在差動機構上，轉一顆會同時動到 A4 和 A5
@@ -104,7 +105,7 @@ class Homing:
                 raise HomingError(tr("已停止"))
             check_clearance(r.core.ref, q)
             r.fixed, r.watch, r.hit, r.other = speed, watch, None, None
-            r.core.loose, r.core.follow = MARGIN + 1, None if watch is None else 3.0 if watch < 3 else 1.5
+            r.core.loose, r.core.follow = MARGIN + 1, None if watch is None else 3.0 if watch < 3 or r.any else 2.0
             r.core.plan(q)
             r.tgt, r.go, r.core.moving = list(q), True, True
         still = 0
@@ -202,6 +203,8 @@ class Homing:
                     continue            # 量過的不用重跑
                 # 位置已在真機上量過才加快。最後兩次慢碰不變，準度才不會變差
                 self.fast, self.travel = (FAST, TRAVEL) if rough else (QUICK, QUICK_TRAVEL)
+                if k in ("4", "5", "A5"):
+                    self.fast = min(self.fast, WRIST)
                 if k == "A5" and rough:
                     self.say(tr("自動校正：A5 自轉找開關"))
                     self.table[k] = self._roll()

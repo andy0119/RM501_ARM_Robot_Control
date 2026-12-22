@@ -132,7 +132,9 @@ def reach(x, y, z, axis, pitch=None):
 def nearest(x, y, z):
     """離目標最近、確定到得了的位置 (m)。"""
     a, r, best = atan2(y, x), hypot(x, y), None
-    a = max(radians(C.QMIN[0]), min(radians(C.QMAX[0]), a))
+    lo, hi = radians(C.QMIN[0]), radians(C.QMAX[0])
+    if not lo <= a <= hi:           # A1 兩邊範圍不一樣大，轉過去比較近的那一頭才對
+        a = min((lo, hi), key=lambda v: -cos(a - v))
     for i in range(10, 601, 10):
         for j in range(0, 801, 10):
             d = hypot(i / 1000 - r, j / 1000 - z)

@@ -89,13 +89,13 @@ END
 
 | Axis | Factory spec | Program range |
 |---|---|---|
-| A1 | 300° total | -150 ~ 150 |
-| A2 | 130° total | -120 ~ 10 |
-| A3 | 90° total | -90 ~ 0 |
+| A1 | 300° total | -56 ~ 150 |
+| A2 | 130° total | -120 ~ 5 |
+| A3 | 90° total | -85 ~ 0 |
 | A4 | ±90° | -90 ~ 90 (0 = gripper in line with forearm) |
 | A5 | ±180° | -180 ~ 180 |
 
-**The factory only gives total angles. The split to each side follows [RM501_Pi](https://github.com/diegopenilla/RM501_Pi), which runs on a real RM-501.** The [koppi/rm501](https://github.com/koppi/rm501) simulator uses -120 ~ 180 for A1. On the real arm, approach each limit slowly at 5% the first time; if positive and negative are reversed, swap the numbers. The ranges do not account for the table, frame or camera cables.
+**The factory only gives total angles. The split to each side follows [RM501_Pi](https://github.com/diegopenilla/RM501_Pi), which runs on a real RM-501.** The [koppi/rm501](https://github.com/koppi/rm501) simulator uses -120 ~ 180 for A1. On the real arm, approach each limit slowly at 5% the first time; if positive and negative are reversed, swap the numbers. The ranges do not account for the table, frame or camera cables. A1 minus, A2 plus and A3 minus stop 1 degree before the limit switches measured on the real arm.
 
 ## Can the origin be lost?
 

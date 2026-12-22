@@ -50,7 +50,7 @@ r.move_xyz(.32, -.05, .10); ok("移到座標", max(abs(x - y) for x, y in zip(r.
 r.move_joints([10, -40, -50, -30, 15]); ok("五軸同動", max(abs(x - y) for x, y in zip(r.fb, [10, -40, -50, -30, 15])) < .5)
 err("角度極限", lambda: r.move_joints([200, 0, 0, 0, 0]), Unreachable)
 err("無效數字", lambda: r.move_joints([float("nan"), 0, 0, 0, 0]), ValueError)
-r.start_joints([-60, -40, -50, -30, 15]); time.sleep(.5); r.stop(); time.sleep(.6); p = r.fb[0]; time.sleep(.3)
+r.start_joints([-50, -40, -50, -30, 15]); time.sleep(.5); r.stop(); time.sleep(.6); p = r.fb[0]; time.sleep(.3)
 ok("減速停住", abs(r.fb[0] - p) < .1 and -59 < p < 9, round(p, 1))
 r.start_joints([0] * 5); time.sleep(.3); r.disable(); ok("斷電", not any(out(s)) and not s.registers["emergency button1"].read())
 r.close()
@@ -181,7 +181,7 @@ r.gripper(False, wait=False); time.sleep(.1); ok("GRIP FALSE：方向 FALSE", G(
 C.GRIP_REVERSE = True; r.gripper(True, wait=False); ok("GRIP_REVERSE 方向相反", G() == (True, False)); C.GRIP_REVERSE = False
 C.GRIP_HOLD = True; P.run(r, "HOME\nGRIP TRUE\nWAIT .3", threading.Event()); ok("GRIP_HOLD 夾緊後保持通電", G() == (True, True)); P.run(r, "HOME\nGRIP OFF", threading.Event()); ok("  GRIP OFF 斷電", not G()[0]); C.GRIP_HOLD = False
 ok("GRIP 各種寫法", [P.statement(P.clean(t))["close"] for t in ("GRIP TRUE", "grip = false", "GRIP OFF", "GRIP B")] == [True, False, None, True]); r.close()
-ok("原廠範圍與原點", near(E("HOME\nPTP A1 140\nPTP A1 -140, A5 -180\nHOME"), C.HOME_POSE, 1e-9) and C.HOME_POSE == [0, 0, 0, -90, 0] and near(fk(C.HOME_POSE), (C.D5, 0, C.H + .38, 0), 1e-9) and [round(b - a) for a, b in zip(C.QMIN, C.QMAX)][:3] == [300, 130, 91])
+ok("原廠範圍與原點", near(E("HOME\nPTP A1 140\nPTP A1 -50, A5 -180\nHOME"), C.HOME_POSE, 1e-9) and C.HOME_POSE == [0, 0, 0, -90, 0] and near(fk(C.HOME_POSE), (C.D5, 0, C.H + .38, 0), 1e-9) and C.QMIN[0] > -57.4 and C.QMAX[1] < 6.28 and C.QMIN[2] > -86.0)      # 不能超過真機量到的極限開關
 err("  超出會擋", lambda: P.check("HOME\nPTP A1 -160", Z), P.PathError, "極限"); err("  桌面檢查仍有效", lambda: P.check("HOME\nPTP A2 -115", Z), P.PathError, "桌面")
 err("手臂伸直不能走直線", lambda: P.check("PTP A1 0, A2 0, A3 0, A4 0, A5 0\nLIN Z 500", Z), P.PathError, "PTP")
 err("HOME 是伸直的，不能直接走直線", lambda: P.check("HOME\nLIN Z 130", Z), P.PathError, "PTP")
@@ -238,8 +238,9 @@ os.close(wr); time.sleep(.2); ok("看門狗：主程式消失 -> 斷電", not an
 from rm501.kinematics import nearest, reach
 for t in ((.32, 0, .545), (.206, .1, .545), (.2, 0, .1), (.5, 0, .2), (.45, 0, .4)):
     ok("XYZ %s" % (t,), max(abs(a - b) for a, b in zip(fk(ik(*t)), t)) < 1e-6)
-ok("可填範圍", reach(.206, 0, .545, 0)[0] <= 210 and reach(.206, 0, .545, 1)[1] >= 100, [reach(.206, 0, .545, i) for i in range(3)])
-ok("最近到得了的點", ik(*nearest(.9, .3, .1)) and True)
+ok("可填範圍", reach(.32, 0, .4, 0)[1] >= 400 and reach(.32, 0, .4, 1)[1] >= 100, [reach(.32, 0, .4, i) for i in range(3)])
+ok("  A2 往後仰會壓到開關的位置不算可到", reach(.206, 0, .545, 0)[0] > 210)
+ok("最近到得了的點", ik(*nearest(.9, .3, .1)) and True); ok("  A1 兩邊不一樣大時選近的那頭", nearest(-.4, -.01, .3)[1] > 0 > nearest(.1, -.4, .3)[1])
 import random
 from rm501.kinematics import check_clearance, route
 random.seed(9); q, fail = list(C.HOME_POSE), 0

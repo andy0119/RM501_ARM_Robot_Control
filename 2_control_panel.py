@@ -987,7 +987,7 @@ class Pendant:
             self.r = Robot()
         self.homed = False
         self.mode.set(tr("切到底板"))
-        self.say(tr("手臂模式。請對準標記後點上方的「原點」歸零"))
+        self.say(tr("手臂模式。請對準標記後點上方的「原點」歸零") + (tr("。請關掉底板的 S2、S4，不然底板會慢慢飄") if self.memo else ""))
 
     # ---------- 路徑 ----------
     def text(self):

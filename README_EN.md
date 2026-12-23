@@ -193,6 +193,7 @@ The motors are powered off when the `with` block ends, so move to a safe pose fi
 - Turn on Servo On for the table servos first: **S2 is X, S4 is Y**. S3 and S5 reset alarms, **S6 is the table emergency stop** (the drives show `AL E6` while it is pressed)
 - **Auto calibration**: press "Auto cal" in the table row. The table touches the limits in all four directions and sets the middle as 0, about 5 minutes. The large "Auto cal" button can calibrate the table first, then switch back and calibrate the arm
 - The drives stop the table at the limits by themselves. The FPGA file has no limit signal, so the program detects a limit when the table stops advancing
+- After switching back to the arm the table has no drive command and drifts slowly while S2 and S4 are on (X drifted about 1 mm on the real machine), so the position kept by the panel becomes wrong. Turn S2 and S4 off when the table is not in use, and calibrate again if it drifted
 - Before a manual "Zero", put the table in the middle, otherwise the allowed range will be wrong
 - Units are counts. The measured travel is about 2.81 million (X) and 3.05 million (Y) counts (`XY_TRAVEL` in `config.py`). The allowed range `XY_LIMIT` ends about 2 mm before the limits
 - Once the scale is measured with a ruler, enter it as `XY_COUNTS_PER_MM` in `config.py`. Until then an estimate of 26000 is used

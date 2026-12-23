@@ -492,5 +492,6 @@
  "底板自動校正": "Table auto calibration",
  "底板校正完成，現在在正中間。行程 X %d、Y %d counts": "Table calibrated, now in the middle. Travel X %d, Y %d counts",
  "底板自動校正中": "Calibrating the table",
- "請先按底板的「自動校正」": "Press the table's \"Auto cal\" first"
+ "請先按底板的「自動校正」": "Press the table's \"Auto cal\" first",
+ "。請關掉底板的 S2、S4，不然底板會慢慢飄": ". Turn off S2 and S4, or the table will drift slowly"
 }

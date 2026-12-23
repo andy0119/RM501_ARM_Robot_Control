@@ -33,7 +33,7 @@ python 2_control_panel.py
 - **Origin**: clicking "Origin" at the top **zeroes** the arm. The arm does not move; it only tells the program "the arm is at the origin now". The "⌂ Home" button at the bottom moves the arm back there. "Set" only means zeroing was done since the program started; no sensor confirms it
 - **E-STOP (Esc)**: cuts power immediately. This is a software stop and **does not replace a physical E-stop**
 - **Speed**: click "Speed" to show 1~100% buttons and a slider. It can be changed while moving
-- **Manual**: "Hold" moves while the button is held and stops on release. 0.1 / 1 / 5 / 10 moves one small step per click (degrees for joints, mm for XYZ, x100 counts for the table)
+- **Manual**: "Hold" moves while the button is held and stops on release. 0.1 / 1 / 5 / 10 moves one small step per click (degrees for joints, mm for XYZ and the table; the table scale is only an estimate until it is measured with a ruler)
 - **Typed targets**: type a number in a box on the right and press Enter to move only that axis. Fill several boxes and press "Move to target" to move them together; **empty boxes do not move**. Note that reaching an X, Y or Z position always needs several joints to turn. The grey numbers next to X, Y, Z are the values you can currently enter
 - **RX / RY / RZ**: RX is gripper roll (= A5), RY is pitch: 90 down, 0 horizontal. The arm has only 5 axes, so RZ follows the direction of X and Y and can only be read
 - **Language**: the button to the right of "Connect" switches 中文 / English. The program restarts in simulation, so turn the motor off first. The choice is saved in `language.txt`; the camera and calibration programs follow it too
@@ -190,8 +190,12 @@ The motors are powered off when the `with` block ends, so move to a safe pose fi
 
 - To move the table: send the arm home → turn the motor off → press "To table"
 - After switching back, the arm has forgotten its position and **must be aligned and zeroed again**
-- Turn on Servo On for the table servos first (S2~S6 on the wiring diagram are the table servo switches)
-- Units are counts. Once the scale is measured, enter it as `XY_COUNTS_PER_MM` in `config.py`, and the travel as `XY_LIMIT`
+- Turn on Servo On for the table servos first: **S2 is X, S4 is Y**. S3 and S5 reset alarms, **S6 is the table emergency stop** (the drives show `AL E6` while it is pressed)
+- **Auto calibration**: press "Auto cal" in the table row. The table touches the limits in all four directions and sets the middle as 0, about 5 minutes. The large "Auto cal" button can calibrate the table first, then switch back and calibrate the arm
+- The drives stop the table at the limits by themselves. The FPGA file has no limit signal, so the program detects a limit when the table stops advancing
+- Before a manual "Zero", put the table in the middle, otherwise the allowed range will be wrong
+- Units are counts. The measured travel is about 2.81 million (X) and 3.05 million (Y) counts (`XY_TRAVEL` in `config.py`). The allowed range `XY_LIMIT` ends about 2 mm before the limits
+- Once the scale is measured with a ruler, enter it as `XY_COUNTS_PER_MM` in `config.py`. Until then an estimate of 26000 is used
 - Kp is 0.01. **Do not increase it; parts may break**
 
 To move both together in one path, the XY `test.vi` must be pasted into the arm's `Untitled 2.vi` in LabVIEW 2016 or 2018 and compiled once. Replace `bitfiles/arm.lvbitx` with the new lvbitx; the program detects it and the switch button disappears.

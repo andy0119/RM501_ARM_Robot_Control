@@ -15,7 +15,7 @@ BASE_H = 0.250          # 底板到肩的高度 (學長的系統架構文件)；
 def base_m(xy):
     """底板 counts -> m。還沒校正時用暫定比例，只影響畫面。"""
     k = C.XY_COUNTS_PER_MM
-    return [v / (k[i] or 10.0) / 1000 for i, v in enumerate(xy)]
+    return [v / (k[i] or C.XY_GUESS) / 1000 for i, v in enumerate(xy)]
 
 
 def joints(q, xy=(0, 0)):

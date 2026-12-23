@@ -7,6 +7,7 @@ from rm501.robot import Robot, RobotError
 from rm501.sim import SimSession
 
 C.VMAX, C.AMAX = [18.0] * 5, [80.0] * 5     # 加快測試
+C.XY_LIMIT, C.XY_TRAVEL, _xy = [2000, 2000], [90000, 100000], (C.XY_LIMIT, C.XY_TRAVEL, C.XY_SPEED)
 bad = 0
 
 
@@ -218,7 +219,7 @@ C.XY_SPEED = 3000.0
 XYS = lambda a, b: "TABLE X %d, Y %d\n" % (a, b)
 s = SimSession(xy=True); r = Robot(session=s); r.override = r.xy.override = 1.0; r.enable(); ev = threading.Event()
 err("底板未歸零", lambda: P.run(r, XYS(100, 100), ev), P.PathError, "歸零"); r.xy.zero()
-P.run(r, S1 + XYS(1500, -800) + S2 + XYS(0, 0) + 'TABLE X 300\nTABLE Y 1200', ev); ok("手臂＋底板同一條路徑", max(abs(a - b) for a, b in zip(r.xy.pos(), (300, 1200))) < 10 and abs(r.fb[0] - 10) < .5, r.xy.pos())
+P.run(r, S1 + XYS(1500, -800) + S2 + XYS(0, 0) + 'TABLE X 300\nTABLE Y 1200', ev); ok("手臂＋底板同一條路徑", max(abs(a - b) for a, b in zip(r.xy.pos(), (300, 1200))) < C.XY_TOL and abs(r.fb[0] - 10) < .5, r.xy.pos())
 err("底板超出極限", lambda: r.xy.move([9999, 0]), ValueError); err("底板無效數字", lambda: r.xy.move([float("nan"), 0]), ValueError)
 ev = threading.Event(); threading.Timer(.2, ev.set).start(); err("底板中止", lambda: r.xy.move([-1900, 0], ev), RuntimeError, "中止"); p0 = r.xy.pos(); time.sleep(.3); ok("  停在原地並維持出力", abs(r.xy.pos()[0] - p0[0]) < 200 and s.registers["gains"].read()["proportional gain"] > 0)
 for i in (0, 1):
@@ -226,6 +227,32 @@ for i in (0, 1):
         r.xy.zero(); old = a[i]; a[i] = True if n == "卡住" else -1; t = [0, 0]; t[i] = 1800
         err("底板%s%s" % ("XY"[i], n), lambda: r.xy.move(t), RuntimeError, "底板"); ok("  輸出 0 V", s.registers["gains"].read()["proportional gain"] == 0 == s.registers["gains 2"].read()["proportional gain"]); a[i] = old
 r.close()
+# --- 底板自動校正 ---
+import rm501.xy as X
+X.BACK = 5000
+def base(**k):
+    s = SimSession(arm=False, xy=True); x = XY(s)
+    s.xorg = [-20000.0, 30000.0]                    # 開機時不在正中間
+    for a, b in k.items(): setattr(s, a, b)
+    return s, x
+def volts(s): return [s.registers[g].read()["proportional gain"] for g in ("gains", "gains 2")]
+real = lambda s: [a + b for a, b in zip(s.xp, s.xorg)]
+s, x = base(); say = []; n = x.home(say=say.append)
+ok("底板自動校正：停在正中間並設為 0", x.homed and max(map(abs, x.pos())) < 200 and max(map(abs, real(s))) < 400, (x.pos(), real(s)))
+ok("  量到的行程", abs(n[0] - 90000) < 400 and abs(n[1] - 100000) < 400 and len(say) == 6, n)
+s, x = base(); x.home(threading.Event()); C.XY_SPEED, C.XY_LIMIT = _xy[2], [40000, 45000]; x.override = 1.0; x.move([39000, -44000]); ok("  全速走到範圍邊緣", max(abs(a - b) for a, b in zip(real(s), (39000, -44000))) < 500, real(s))
+C.XY_SPEED, C.XY_LIMIT = 3000.0, [2000, 2000]
+s, x = base(); f = x.pos
+def slow():                                         # 真機通訊偶爾會慢 0.15 秒，不能當成走不動
+    if int(time.perf_counter() * 3) != slow.t: slow.t = int(time.perf_counter() * 3); time.sleep(.15)
+    return f()
+slow.t = 0; x.pos = slow; n = x.home(); ok("  通訊會慢也不會誤判", abs(n[0] - 90000) < 1500 and abs(n[1] - 100000) < 1500, n)
+for t, k, h in (("馬達沒電", dict(xstuck=[True, False]), "S6"), ("方向接反", dict(xsign=[-1, 1]), "XY_REVERSE"), ("行程不對", dict(xend=[(-30000, 45000), (-50000, 50000)]), "行程"), ("找不到限位", dict(xend=[(-9e9, 45000), (-50000, 50000)]), "沒有碰到")):
+    s, x = base(**k); err("底板自動校正：" + t, x.home, RuntimeError, h); ok("  沒有歸零、輸出 0 V", not x.homed and volts(s) == [0, 0], volts(s))
+s, x = base(); ev = threading.Event(); threading.Timer(1.5, ev.set).start(); err("底板自動校正：按中止", lambda: x.home(ev), RuntimeError, "中止"); a = x.pos(); time.sleep(.3)
+ok("  停住並維持出力", max(abs(p - q) for p, q in zip(a, x.pos())) < 1100 and volts(s) == [C.XY_KP] * 2 and not x.homed, (a, x.pos()))
+s, x = base(); threading.Timer(1.5, x.off).start(); err("底板自動校正：斷電", x.home, RuntimeError, "斷電"); ok("  輸出 0 V", volts(s) == [0, 0])
+ok("底板範圍比限位小", all(1000 < t / 2 - l < .1 * t for l, t in zip(*_xy[:2])), _xy)
 s, r = new(); r.enable(); err("未合併時不能同一條路徑", lambda: P.run(r, S1 + XYS(0, 0), threading.Event()), P.PathError, "合併"); r.close()
 rd, wr = os.pipe(); s = SimSession()
 for i in range(1, 6): s.registers["emergency button%d" % i].write(True); s.registers["pwm%d" % i].write(200)

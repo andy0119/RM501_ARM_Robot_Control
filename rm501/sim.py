@@ -1,6 +1,7 @@
 """模擬的 FPGA：暫存器名稱與邏輯照真的 FPGA 檔，用來練習和測試。"""
 import threading
 import time
+from . import config as C
 
 
 class Reg:
@@ -29,6 +30,7 @@ class SimSession:
         self.arm, self.xy = arm, xy
         self.org, self.switch = [0.0] * 5, [None] * 5       # 歸零點的實際位置、感測器 (實際位置 -> 是否觸發)
         self.xp, self.xw, self.xstuck, self.xsign = [0.0, 0.0], [0.0, 0.0], [False] * 2, [1, 1]
+        self.xorg, self.xend = [0.0, 0.0], [(-v / 2, v / 2) for v in C.XY_TRAVEL]     # 底板歸零點的實際位置、兩端限位
         self.registers = {}
         if xy:
             g = {"proportional gain": 0.0, "integral gain": 0.0, "derivative gain": 0.0, "filter coefficient": 0.0}
@@ -54,9 +56,12 @@ class SimSession:
                 for _ in range(min(n, 500)):
                     h = dt / n
                     u = max(-10, min(10, R[g].v["proportional gain"] * (R[sp].v - self.xp[i])))
-                    self.xw[i] += (2000.0 * u * self.xsign[i] - self.xw[i]) * min(1, h / 0.01)
+                    v = 6500.0 * max(0.0, abs(u) - 0.58) * (1 if u > 0 else -1)     # 真機量到的：0.58 V 以內不動
+                    self.xw[i] += (v * self.xsign[i] - self.xw[i]) * min(1, h / 0.01)
                     self.xp[i] += 0 if self.xstuck[i] else self.xw[i] * h
+                    self.xp[i] = max(self.xend[i][0] - self.xorg[i], min(self.xend[i][1] - self.xorg[i], self.xp[i]))
                 if R[rs].v:
+                    self.xorg[i] += self.xp[i]
                     self.xp[i] = self.xw[i] = 0.0
                 R[e].v = int(round(self.xp[i]))
         for i in range(5) if self.arm else ():

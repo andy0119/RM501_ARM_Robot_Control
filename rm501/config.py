@@ -63,12 +63,15 @@ IGNORE_SENSOR = [False] * 5
 
 # --- 底板 XY (單位 counts) ---
 XY_KP = 0.01                          # 前人註明：不能太大，否則零件會壞掉
-XY_SPEED = 500.0                      # counts/s
-XY_FOLLOW_ERR = 1000.0                # counts
-XY_COUNTS_PER_MM = [None, None]       # 量過再填，例如走 10 mm 差 20000 counts 就填 2000。目前只用在 3D 畫面
+XY_SPEED = 30000.0                    # counts/s，再乘上速度比例。大約每秒 1 mm
+XY_FOLLOW_ERR = 3000.0                # counts，大約 0.1 mm
+XY_COUNTS_PER_MM = [None, None]       # 用尺量過再填，例如走 10 mm 差 260000 counts 就填 26000。用在 3D 畫面和微動量
+XY_GUESS = 26000.0                    # 還沒量之前先用這個。是用目測的距離估的，不準
 XY_TOL = 100.0                        # 到位容許誤差 counts
-XY_LIMIT = [2000, 2000]               # 離歸零點最遠 +- counts，量過行程再改
-XY_REVERSE = [False, False]           # 方向相反時改 True
+# 2026-12-23 真機量到兩端限位之間的距離。碰到限位時驅動器會自己停，但 FPGA 檔裡沒有這個訊號，程式讀不到
+XY_TRAVEL = [2811700, 3049000]
+XY_LIMIT = [1350000, 1470000]         # 離正中間最遠 +- counts，比限位早大約 2 mm 停
+XY_REVERSE = [False, False]           # 方向相反時改 True。真機量過，兩軸都不用反
 
 # --- 夾爪 (電動馬達，不會自己停) ---
 GRIP_REVERSE = True                   # GRIP TRUE 應該是夾緊。2026-12-22 真機實測方向相反，所以是 True

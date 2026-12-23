@@ -48,7 +48,7 @@ class Pendant:
     def __init__(self, root, robot, sim):
         self.root, self.r, self.sim, self.xy = root, robot, sim, robot.xy
         self.busy = self.jogging = False
-        self.result = self.step_now = self.shown = self.memo = None
+        self.result = self.step_now = self.shown = self.memo = self.next = None
         self.note = self.homing_done = ""
         self.halt, self.homed, self.seen, self.calc, self.due = threading.Event(), False, None, None, 0.0
         self.split = robot.xy is None               # 手臂和底板是兩份 FPGA 檔
@@ -203,7 +203,7 @@ class Pendant:
         for k in ("X", "Y", "Z", "RY"):             # 邊打字邊更新範圍
             self.goal[k].trace_add("write", lambda *_: setattr(self, "can_at", None))
         self.mode = tk.StringVar(value=tr("切到底板"))
-        head(tr("底板 XY (counts)"), ((tr("歸零"), self.zero_xy), (tr("移到目標"), self.go_xy)))
+        head(tr("底板 XY (counts)"), ((tr("自動校正"), self.home_xy), (tr("歸零"), self.zero_xy), (tr("移到目標"), self.go_xy)))
         for i in (0, 1):
             line("B%d" % i, "XY"[i], lambda d, i=i: self.jog_base(i, d), self.go_xy)
         if self.split:
@@ -674,7 +674,7 @@ class Pendant:
             t[i] = d * C.XY_LIMIT[i]
             self.jogging = True
         else:
-            t[i] += d * self.inc * 100
+            t[i] += d * self.inc * (C.XY_COUNTS_PER_MM[i] or C.XY_GUESS)      # 微動量的單位是 mm
         self.move_xy(t)
 
     def jog_end(self):
@@ -784,11 +784,23 @@ class Pendant:
         self.try_(do)
 
     def auto_home(self):
+        """自動校正。要切換 FPGA 檔的時候，先問要不要連底板一起做。"""
+        if self.split and not isinstance(self.r, NoArm) and not self.r.enabled and not self.busy:
+            a = messagebox.askyesnocancel(tr("自動校正"), tr("底板也要校正嗎？\n\n是：先校正底板，再切回來校正手臂\n否：只校正手臂"))
+            if a is None:
+                return
+            if a:
+                self.home_xy(True)
+                return
+        self.home_arm()
+
+    def home_arm(self):
         """用感測器自動校正原點。真機要先用 5_sensor_test.py 量過觸發角度。"""
         def do():
             self.idle()
             if isinstance(self.r, NoArm):
-                raise RuntimeError(tr("現在是底板模式，請先切回手臂"))
+                self.home_xy(True)
+                return
             table = homing.DEMO if self.sim else homing.load()
             if not table:
                 raise RuntimeError(tr("還沒有感測器資料，請先執行 5_sensor_test.py"))
@@ -897,6 +909,41 @@ class Pendant:
                 self.xy.zero()
         self.try_(do)
 
+    def home_xy(self, arm=False):
+        """底板兩軸各碰兩端的限位，把正中間當成 0。在手臂模式會先切過去。arm=True：做完切回手臂，接著校正手臂。"""
+        def do():
+            self.idle()
+            if not self.xy and self.r.enabled:
+                raise RuntimeError(tr("請先讓手臂回原點，再按上方的「馬達」關閉"))
+            ask = tr("底板會自己走到四個方向的盡頭找限位，再停在正中間，大約 5 分鐘。\n\n1. 底板四周沒有東西擋住\n2. S2、S4 (Servo On) 已打開\n3. 有人守在 S6 (底板急停) 旁邊")
+            if not self.xy:
+                ask += tr("\n4. 會先切到底板，手臂會忘記位置、沒有出力，要站得穩或有東西支撐")
+            if not messagebox.askyesno(tr("底板自動校正"), ask + tr("\n\n開始？")):
+                return
+            self.idle()
+            if not self.xy:
+                if self.r.enabled:
+                    raise RuntimeError(tr("馬達狀態變了，請再按一次"))
+                self.use_xy()
+                self.set_speed(self.pct)
+            x = self.xy
+
+            def go():
+                n = x.home(self.halt, self.homing_step)
+                self.homing_done = tr("底板校正完成，現在在正中間。行程 X %d、Y %d counts") % tuple(n)
+                if arm and self.split:
+                    self.next = self.back_to_arm
+            self.homing_done, self.next = "", None
+            self.work(tr("底板自動校正中"), go, lambda: self.homing_done)
+        self.try_(do)
+
+    def back_to_arm(self):
+        """底板校正完，切回手臂並接著校正。手臂要動之前一樣會先問。"""
+        self.try_(self.use_arm)
+        self.set_speed(self.pct)
+        if not isinstance(self.r, NoArm):
+            self.home_arm()
+
     def switch(self):
         """換 FPGA 檔時手臂一定會斷電並忘記位置，所以只准在原點、停用後切換。"""
         to_xy = not isinstance(self.r, NoArm)
@@ -905,7 +952,7 @@ class Pendant:
             self.idle()
             if to_xy and self.r.enabled:
                 raise RuntimeError(tr("請先讓手臂回原點，再按上方的「馬達」關閉"))
-            if to_xy and max(abs(a - b) for a, b in zip(self.r.fb, C.HOME_POSE)) > 1.5:
+            if to_xy and self.homed and max(abs(a - b) for a, b in zip(self.r.fb, C.HOME_POSE)) > 1.5:
                 raise RuntimeError(tr("手臂不在原點，不能切換。切換後手臂會忘記位置"))
             q = (tr("手臂會斷電，移動底板時要有東西支撐。切換？") if to_xy else tr("切回後手臂要重新對準標記並歸零。切換？"))
             if messagebox.askyesno(tr("切換"), q):
@@ -925,7 +972,7 @@ class Pendant:
         if self.memo:
             self.xy.offset, self.xy.homed = self.memo, True
         self.mode.set(tr("切回手臂"))
-        self.say(tr("底板模式。") + (tr("沿用剛才的底板位置") if self.memo else tr("請先按底板的「歸零」")))
+        self.say(tr("底板模式。") + (tr("沿用剛才的底板位置") if self.memo else tr("請先按底板的「自動校正」")))
 
     def use_arm(self):
         x, self.xy = self.xy, None
@@ -1225,6 +1272,9 @@ class Pendant:
         if not self.busy and self.result:
             self.say(*self.result)
             self.result = None
+            if self.next:
+                f, self.next = self.next, None
+                self.root.after(10, f)
         elif r.fault:
             self.say(r.fault, "#ff8f8f")
         self.root.after(100, self.tick)

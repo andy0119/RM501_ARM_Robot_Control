@@ -78,7 +78,12 @@ GRIP_REVERSE = True                   # GRIP TRUE 應該是夾緊。2026-12-22 �
 GRIP_SEC = 1.0                        # 每次通電幾秒後自動斷電，避免馬達過熱
 GRIP_HOLD = False                     # 斷電後夾不住東西才改 True：GRIP TRUE 會一直通電，直到 FALSE 或 OFF
 
+# 夾爪的大小 (mm)，用來算怎麼夾。是估計值，請用尺量過再改
+# open = 全開時兩指內側的距離，wide = 手指的寬度，thick = 手指的厚度，deep = 指尖到手掌，最深可以夾多深
+GRIPPER = dict(open=50.0, wide=24.0, thick=10.0, deep=45.0)
+
 # --- 相機 (位置都是估計值，請量過再改，目前只影響 3D 圖和模擬畫面) ---
+TRACK_FPS = 30                        # 追蹤物體時每秒拍幾張，面板可以改。平常 10 張就夠，不佔頻寬
 # lens = 鏡頭焦距 mm，near = 最近能對焦的距離 mm，um = 一個像素的大小
 CAMERAS = {
     # 手臂上：forward = 鏡頭前端在手腕轉軸前方多遠，up = 在夾爪上方多高 (m)。朝夾爪的方向看

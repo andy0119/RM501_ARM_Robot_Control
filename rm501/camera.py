@@ -7,6 +7,7 @@ import time
 import zlib
 
 ROLES = (("hand", tr("手臂上"), "acA1440"), ("out", tr("外面"), "acA640"))
+SLOW_FPS = 10                               # 平常每秒 10 張就夠，不佔頻寬。追蹤時才調快
 LENS_MM = 25.0                              # 鏡頭焦距
 PIXEL_UM = {"acA1440": 3.45, "acA640": 5.6}
 
@@ -38,13 +39,21 @@ class Camera:
         self.frame, self.count, self.fps, self.error = None, 0, 0.0, None
         self._set("AcquisitionMode", "Continuous")
         self._set("TriggerMode", "Off")
-        for n, v in (("AcquisitionFrameRateEnable", True), ("AcquisitionFrameRate", 10.0), ("AcquisitionFrameRateAbs", 10.0)):
-            self._set(n, v)                 # 10 fps 就夠，不佔頻寬
+        self._set("AcquisitionFrameRateEnable", True)
+        self.when = 0.0                     # frame 是什麼時候收到的 (time.monotonic)
+        self.rate(SLOW_FPS)
         self.conv = pylon.ImageFormatConverter()
         self.conv.OutputPixelFormat = pylon.PixelType_RGB8packed
         self._stop = threading.Event()
         self._t = threading.Thread(target=self._loop, daemon=True)
         self._t.start()
+
+    def rate(self, fps):
+        """每秒拍幾張。自動曝光最長也要跟著縮短，不然暗的時候拍不到這麼快。"""
+        for n in ("AcquisitionFrameRate", "AcquisitionFrameRateAbs"):
+            self._set(n, float(fps))
+        for n in ("AutoExposureTimeUpperLimit", "AutoExposureTimeAbsUpperLimit"):
+            self._set(n, 900000.0 / fps)
 
     def _node(self, *names):
         """同一個設定在 USB 和網路相機上名稱不同，找到能用的那個。"""
@@ -61,7 +70,7 @@ class Camera:
         x = self._node(name)
         try:
             if x is not None:
-                x.SetValue(v)
+                x.SetValue(min(x.GetMax(), max(x.GetMin(), v)) if isinstance(v, float) else v)
                 return True
         except Exception:
             pass
@@ -83,7 +92,7 @@ class Camera:
                     self.frame = self.conv.Convert(g).GetArray().copy()
                 now = time.monotonic()
                 self.fps, last = .8 * self.fps + .2 / max(1e-3, now - last), now
-                self.count, self.error = self.count + 1, None
+                self.count, self.when, self.error = self.count + 1, now, None
         except Exception as e:
             self.error = tr("相機中斷: %s") % e
 

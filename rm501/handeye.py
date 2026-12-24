@@ -218,7 +218,8 @@ class Thing:
     top、low = 輪廓投影到頂面、桌面的座標。斜著看會連側面一起拍到，兩個重疊的部分才是物體真正的底面積。"""
 
     def __init__(self, edge, top, low, h):
-        self.edge, self.h = edge, h
+        self.edge, self.top, self.low, self.h, self.part = edge, top, low, h, False      # part = 只看到一部分
+        self.color = ""
         P = [cv2.convexHull((p[:, :2] * 1000 - top[0, :2] * 1000).astype(np.float32)) for p in (top, low)]
         area, both = cv2.intersectConvexConvex(*P)
         (x, y), (a, b), t = cv2.minAreaRect(both if area > .2 * cv2.contourArea(P[0]) else P[0])
@@ -228,33 +229,101 @@ class Thing:
         self.turn = 90 if a < 1.2 * b else 180                  # 接近正方形的話，轉 90 度看起來一樣
         self.size, self.angle = (a, b), (t + self.turn / 2) % self.turn - self.turn / 2
 
-    def roll(self):
-        """夾爪朝下時，A5 要轉幾度才會夾在短邊的兩側。"""
-        r, m = degrees(atan2(self.y, self.x)) - self.angle, self.turn
-        return (r + m / 2) % m - m / 2
+
+WIDE = 340                      # 找物體時先把畫面縮到大約這麼寬。比過 6 種做法：快 10 倍以上，位置最多差 0.03 mm
+
+
+def color_name(lab):
+    """LAB 平均值 -> 顏色的名稱，讓人在清單裡分得出是哪一個。"""
+    L, a, b = float(lab[0]) / 2.55, float(lab[1]) - 128, float(lab[2]) - 128
+    if np.hypot(a, b) < 12:
+        return tr("黑") if L < 35 else tr("白") if L > 78 else tr("灰")
+    t = degrees(atan2(b, a)) % 360
+    return next(n for m, n in ((15, tr("粉紅")), (52, tr("紅")), (75, tr("橘")), (115, tr("黃")), (190, tr("綠")), (300, tr("藍")), (335, tr("紫")), (361, tr("粉紅"))) if t < m)
+
+
+class Small:
+    """縮小並轉成 LAB 的畫面。空桌面只要算一次，之後每張都可以用。"""
+
+    def __init__(self, img):
+        self.shape, self.k = img.shape, max(1, round(img.shape[1] / WIDE))
+        a = cv2.resize(img, None, fx=1 / self.k, fy=1 / self.k, interpolation=cv2.INTER_AREA) if self.k > 1 else img
+        self.lab = cv2.GaussianBlur(cv2.cvtColor(a, cv2.COLOR_RGB2LAB), (0, 0), max(.6, 2 / self.k))
 
 
 def things(img, T, cam, cal, h, empty=None, cut=False):
-    """找畫面裡的物體，大的在前面。empty = 空桌面的照片；沒有的話用畫面四周的顏色當桌面。
-    cut=True：只看到一部分的也要 (用來決定往哪邊移)。"""
-    a = cv2.GaussianBlur(cv2.cvtColor(img, cv2.COLOR_RGB2LAB), (0, 0), 2).astype(np.float32)
-    if empty is not None and empty.shape == img.shape:
-        b = cv2.GaussianBlur(cv2.cvtColor(empty, cv2.COLOR_RGB2LAB), (0, 0), 2).astype(np.float32)
+    """找畫面裡的物體，大的在前面。empty = 空桌面 (照片或 Small)；沒有的話用畫面四周的顏色當桌面。
+    cut=True：只看到一部分的也要 (用來決定往哪邊移、夾的時候避開)。"""
+    s = Small(img)
+    a = s.lab
+    if empty is not None and not isinstance(empty, Small):
+        empty = Small(empty)
+    if empty is not None and empty.shape == s.shape:
+        b = empty.lab
     else:
-        b = np.median(np.concatenate([a[:8].reshape(-1, 3), a[-8:].reshape(-1, 3), a[:, :8].reshape(-1, 3), a[:, -8:].reshape(-1, 3)]), axis=0)
-    d = np.clip(np.linalg.norm(a - b, axis=2), 0, 255).astype(np.uint8)
+        b = np.median(np.concatenate([a[:4].reshape(-1, 3), a[-4:].reshape(-1, 3), a[:, :4].reshape(-1, 3), a[:, -4:].reshape(-1, 3)]), axis=0)
+        b = np.full_like(a, np.round(b).astype(np.uint8))
+    d = cv2.absdiff(a, b).astype(np.float32)
+    d = np.minimum(np.sqrt((d * d).sum(2)), 255).astype(np.uint8)
     t = max(18, cv2.threshold(d, 0, 255, cv2.THRESH_OTSU)[0] * .8)
-    k = np.ones((5, 5), np.uint8)
+    k = np.ones((3, 3), np.uint8)
     m = cv2.morphologyEx(cv2.morphologyEx((d > t).astype(np.uint8), cv2.MORPH_OPEN, k), cv2.MORPH_CLOSE, k)
     H, W = m.shape
     out = []
     for c in sorted(cv2.findContours(m, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)[0], key=cv2.contourArea, reverse=True)[:20]:
         x, y, w, v = cv2.boundingRect(c)
-        if cv2.contourArea(c) < .0015 * W * H or not cut and (x <= 1 or y <= 1 or x + w >= W - 1 or y + v >= H - 1):      # 太小，或只看到一部分
+        part = x <= 1 or y <= 1 or x + w >= W - 1 or y + v >= H - 1
+        if cv2.contourArea(c) < .0015 * W * H or part and not cut:      # 太小，或只看到一部分
             continue
-        c = c.reshape(-1, 2)
+        on = np.zeros((v, w), np.uint8)
+        cv2.drawContours(on, [c - (x, y)], -1, 1, -1)
+        on = cv2.erode(on, k, iterations=2)
+        shade = cv2.mean(a[y:y + v, x:x + w], on if on.any() else None)
+        c = (c.reshape(-1, 2) + .5) * s.k - .5
         out.append(Thing(c, to_table(T, cam, cal, c, h), to_table(T, cam, cal, c), h))
+        out[-1].part, out[-1].color = part, color_name(shade)
     return out
+
+
+class Tracker:
+    """連續追蹤一個物體：認出下一張畫面裡的同一個，並估計它移動多快。
+    做法參考 AnyGrasp：比位置和方向找出同一個，再用最近幾張算出接下來會在哪裡。"""
+    KEEP, JUMP = 10, .03                # 記最近幾張、兩張之間最多移動多遠 (m)
+
+    def __init__(self, thing, now):
+        self.log, self.thing, self.lost = [(now, thing.x, thing.y)], thing, 0
+
+    def cost(self, t, now):
+        """和預測的位置差多少 (m)。大小、方向不像也算進去，兩個東西靠近時才不會認錯。"""
+        x, y = self.at(now)
+        turn = abs((t.angle - self.thing.angle + 45) % 90 - 45)
+        return np.hypot(t.x - x, t.y - y) + .1 * .01 * turn / 10 + abs(t.size[0] - self.thing.size[0]) / 5000 + abs(t.size[1] - self.thing.size[1]) / 5000
+
+    def feed(self, found, now):
+        """給新的一張找到的物體。回傳同一個物體，沒看到回傳 None。"""
+        got = min(found, key=lambda t: self.cost(t, now), default=None)
+        if got is None or self.cost(got, now) > self.JUMP:
+            self.lost += 1
+            return None
+        self.thing, self.lost = got, 0
+        self.log = (self.log + [(now, got.x, got.y)])[-self.KEEP:]
+        return got
+
+    def speed(self):
+        """(vx, vy) m/s。"""
+        a = np.array(self.log)
+        if len(a) < 4 or a[-1, 0] - a[0, 0] < .05:
+            return np.zeros(2)
+        t = a[:, 0] - a[:, 0].mean()
+        return (t @ (a[:, 1:] - a[:, 1:].mean(0))) / (t @ t)
+
+    def at(self, now):
+        """now 這個時間會在哪裡 (m)。停著的物體不會因為雜訊飄走。"""
+        v, (t, x, y) = self.speed(), self.log[-1]
+        if np.hypot(*v) < .002:
+            return x, y
+        dt = min(.5, now - t)
+        return x + v[0] * dt, y + v[1] * dt
 
 
 # ---------- 手臂要站在哪裡拍 ----------
@@ -331,7 +400,7 @@ def poses(X, B, size, q0, n=14):
 class Room:
     """模擬的桌面：校正板、方塊，以及故意和 config.py 差一點的相機位置，練習時看得出來有沒有算對。"""
 
-    def __init__(self, board=(.45, .005, 4.0), cubes=((.478, .022, 25.0), (.466, -.020, -10.0)), seed=3):
+    def __init__(self, board=(.45, .005, 4.0), cubes=((.478, .022, 25.0), (.452, -.034, -10.0)), seed=3):
         r = np.random.default_rng(seed)
         off = lambda mm, deg: mat(np.radians(r.uniform(-deg, deg, 3)), r.uniform(-mm, mm, 3) / 1000)
         self.true = {"hand": nominal("hand") @ off(6, 2), "out": nominal("out") @ off(8, 1)}

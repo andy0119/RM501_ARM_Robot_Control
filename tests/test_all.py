@@ -357,8 +357,28 @@ else:
     a = HE.look(np.array(cal["hand"]), t[0].x, t[0].y, t[0].z - .012, C.HOME_POSE)
     g = HE.things(room.view("hand", a), HE.camera(cal, "hand", a), room.cams["hand"], cal, .024)
     ok("手臂鏡頭斜著看也量得準", g and max(abs(g[0].x - want[0]), abs(g[0].y - want[1])) < .001 and abs(g[0].angle - want[2]) < 1, g and (g[0].x, g[0].y, g[0].angle))
-    up, n = HE.hand([degrees(atan2(g[0].y, g[0].x)), 0, 0, -180, g[0].roll()]), radians(want[2])
-    ok("  夾爪轉到和方塊的邊平行", min(abs(up[:3, 0] @ v) for v in ((cos(n), sin(n), 0), (-sin(n), cos(n), 0))) < .02)
+    from rm501 import grasp as GR
+    def block(x, y, w, d, turn, h=.024):
+        n = radians(turn); p = np.array([(x + a * cos(n) - b * sin(n), y + a * sin(n) + b * cos(n)) for a, b in ((-w, -d), (w, -d), (w, d), (-w, d))])
+        return HE.Thing(p, np.column_stack([p, [h] * 4]), np.column_stack([p, [0] * 4]), h)
+    v = GR.grasps(block(.40, .05, .012, .012, 25), [], C.HOME_POSE); f = HE.hand(v[0].q)[:3, 0]; n = radians(25)
+    ok("夾法：手指和方塊的邊平行、一樣高", min(abs(f[:2] @ np.array(a)) for a in ((cos(n), sin(n)), (-sin(n), cos(n)))) < .1 and abs(f[2]) < .36 and max(abs(a - b) for a, b in zip(fk(v[0].q), (.40, .05, v[0].z))) < .003, (v[0].roll, v[0].pitch, v[0].score))
+    ok("  分數高的在前面，每種都不一樣", len(v) > 1 and [a.score for a in v] == sorted((a.score for a in v), reverse=True) and len({(a.turn, a.x) for a in v}) == len(v), [round(a.score) for a in v])
+    ok("  先停在後面再直直伸過去", all(a.pre and fk(a.pre)[2] > a.z + .02 and abs(fk(a.pre)[3] - a.pitch) < .01 for a in v))
+    v = GR.grasps(block(.38, 0, .025, .010, 0), [], C.HOME_POSE)[0]; ok("  長條夾短邊、靠近中間", abs(v.width - 20) < 1.5 and abs(v.turn - 90) < 1 and abs(v.x - .38) < .006, (v.width, v.turn, v.x))
+    wall = [block(.38, s * .022, .030, .004, 0) for s in (-1, 1)]; v = GR.grasps(block(.38, 0, .012, .012, 0), wall, C.HOME_POSE)[0]
+    ok("  兩邊有東西就換方向夾", min(v.turn, 180 - v.turn) < 20, v.turn)
+    err("  太寬夾不下", lambda: GR.grasps(block(.38, 0, .030, .030, 0), [], C.HOME_POSE), Unreachable, "只能張開"); err("  四周都有東西", lambda: GR.grasps(block(.38, 0, .012, .012, 0), wall + [block(.38 + s * .022, 0, .004, .030, 0) for s in (-1, 1)], C.HOME_POSE), Unreachable, "太近")
+    t, box = block(.40, 0, .012, .012, 0), block(.30, .12, .030, .012, 0, .06); g = GR.grasps(t, [box], C.HOME_POSE)[0]
+    w = GR.journey([30, -25, -65, -88, 0], g, t, [box]); ok("自動路徑：到物體前面", max(abs(a - b) for a, b in zip(w[-1], g.pre)) < 1e-9, len(w))
+    low = [30, -62, -48, -60, 0]; tall = [block(.36, .10, .012, .012, 0, .05)]; w2 = GR.journey(low, GR.grasps(t, [], low)[0], t, tall)
+    ok("  中間有高的東西會先抬高", len(w2) > 1 and len(GR.journey(low, GR.grasps(t, [], low)[0], t)) == 1, [[round(a) for a in q] for q in w2])
+    ok("  看得出顏色", [HE.color_name(HE.cv2.cvtColor(np.uint8([[c]]), HE.cv2.COLOR_RGB2LAB)[0, 0]) for c in ((200, 40, 30), (30, 110, 60), (35, 60, 170), (215, 200, 40), (20, 20, 20), (240, 240, 240))] == ["紅", "綠", "藍", "黃", "黑", "白"])
+    e = HE.Tracker(block(.40, 0, .012, .012, 0), 0.0); rng = np.random.default_rng(1)
+    for i in range(1, 31):          # 兩個一樣的方塊，一個每秒 60 mm 往 Y 走，另一個停在旁邊
+        s = i / 30; e.feed([block(.40 + rng.normal(0, 1e-4), .06 * s, .012, .012, 0), block(.43, .03, .012, .012, 0)][::1 if i % 2 else -1], s)
+    ok("追蹤：認得同一個，速度也對", abs(e.thing.y - .06) < .001 and abs(e.speed()[1] - .06) < .003 and abs(e.at(1.1)[1] - .066) < .001, (e.thing.y, e.speed().tolist()))
+    ok("  不見了不會認成別的", e.feed([block(.43, .0, .012, .012, 0)], 1.03) is None and e.lost == 1)
     err("  太遠看不到", lambda: HE.look(HE.nominal("hand"), 1.2, 0, 0, C.HOME_POSE), Unreachable, "看不到")
     err("照片太少", lambda: HE.solve(shots[:5], outs), ValueError, "至少"); err("姿勢都一樣", lambda: HE.solve(shots[:1] * 9, outs), ValueError, "太少")
     HE.FILE = os.path.join(tempfile.mkdtemp(), "h.json"); HE.Q.FOLDER = os.path.dirname(HE.FILE); ok("沒有檔案", HE.load() is None and HE.lens("hand") is None)

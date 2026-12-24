@@ -701,5 +701,7 @@
  "找到的物體。x y 是中心 (mm)，size 是長短邊 (mm)，angle 是方向 (度)，tries 是夾過幾次都還在原地。": "An object that was found. x y = centre (mm), size = long and short side (mm), angle = direction (deg), tries = how often it was picked without success.",
  "把外面鏡頭看得到的方塊，一顆一顆夾到那個顏色的放置點。\n要先在「鏡頭」算好座標、拍空桌面，並設定「放置點」。": "Takes the blocks the outside camera sees, one by one, to the drop spot of their colour.\nFirst calculate the coordinates, take the empty table picture and set the \"Drop spots\" on the \"Cameras\" tab.",
  "沒有「%s」這個顏色": "There is no colour called \"%s\"",
- "夾得到，但是用同樣的角度放不到 X %.0f Y %.0f。請把放置點移近一點或遠一點": "It can be picked, but not placed at X %.0f Y %.0f with the same gripper angle. Move the drop spot nearer or farther"
+ "夾得到，但是用同樣的角度放不到 X %.0f Y %.0f。請把放置點移近一點或遠一點": "It can be picked, but not placed at X %.0f Y %.0f with the same gripper angle. Move the drop spot nearer or farther",
+ "自己的辨識程式找到的物體，做成可以給 arm.pick 用的。x y = 中心 (mm)，size = 長短邊 (mm)，angle = 長邊的方向 (度)，height = 高度 (mm)。": "Turns an object found by your own vision program into something arm.pick can use. x y = centre (mm), size = long and short side (mm), angle = direction of the long side (deg), height = height (mm).",
+ "物體的長、寬、高都要大於 0": "Length, width and height of the object must be greater than 0"
 }

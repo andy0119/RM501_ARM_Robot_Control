@@ -184,7 +184,18 @@ def run(arm):
 
 - **移動**：`arm.move` `arm.line` `arm.joints` `arm.home` `arm.close` `arm.open` `arm.table` `arm.speed` `arm.wait`
 - **鏡頭**：`arm.find` `arm.check` `arm.pick` `arm.spot`，要先在「鏡頭」算好座標
-- **接別的辨識程式**：`arm.photo()` 拿到照片，自己算出像素後用 `arm.to_table(x, y)` 換成手臂座標
+- **接別的辨識程式**：`arm.photo()` 拿到照片，自己算出像素後用 `arm.to_table` 換成手臂座標，再用 `arm.item` 交給 `arm.pick`，夾法和路徑一樣自動算：
+
+```python
+from my_vision import find_block            # 你的程式，和任務放在同一個資料夾
+
+def run(arm):
+    arm.home()                              # 手臂先離開畫面
+    px, py = find_block(arm.photo())        # 照片是 RGB
+    x, y = arm.to_table(px, py, height=24)
+    arm.pick(arm.item(x, y), to=(380, 200))
+```
+
 - **路徑程式**：`arm.run("HOME")`
 
 在「任務」分頁按「說明」有全部的用法。角度極限、跟不上就停、看門狗這些保護在任務裡一樣有效，速度也不會超過面板設的。**但是任務是真的程式，只匯入你信任的檔案。** 附的任務：`sort_colors.py` 依顏色分類，`pick_and_place.txt` 固定位置夾取。目前都只在模擬環境測過

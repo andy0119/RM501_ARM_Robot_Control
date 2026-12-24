@@ -3,6 +3,7 @@
    .txt 面板的路徑程式。"""
 from .lang import tr
 import ast
+import importlib
 import inspect
 import os
 import shutil
@@ -107,6 +108,10 @@ def start(task, arm):
     """執行任務。在背景呼叫。每次都重新讀檔，改完存檔再按執行就是新的。"""
     if FOLDER not in sys.path:
         sys.path.append(FOLDER)                 # 任務可以 import 同資料夾的檔案
+    for n, m in list(sys.modules.items()):      # 那些檔案也可能改過，所以要重新讀
+        if os.path.dirname(os.path.abspath(getattr(m, "__file__", None) or os.sep)) == os.path.abspath(FOLDER):
+            del sys.modules[n]
+    importlib.invalidate_caches()
     try:
         if not task.py:
             arm.run(P.load(task.file))
@@ -317,6 +322,17 @@ class Arm:
         v.later.append(v.list)
         return [t for t in out if color in (None, t.color)]
 
+    def item(self, x, y, size=(24, 24), angle=0.0, height=None, color=""):
+        """自己的辨識程式找到的物體，做成可以給 arm.pick 用的。x y = 中心 (mm)，size = 長短邊 (mm)，angle = 長邊的方向 (度)，height = 高度 (mm)。"""
+        from .places import block
+        a, b = size
+        h = self._h if height is None else height
+        if not (a > 0 and b > 0 and h > 0):
+            raise ValueError(tr("物體的長、寬、高都要大於 0"))
+        t = block(x / 1000, y / 1000, a, b, angle, h / 1000)
+        t.color = color and color_of(color)
+        return Item(t)
+
     def check(self, item):
         """手臂鏡頭靠近再量一次，位置會更準。"""
         v = self._eyes("hand")
@@ -346,7 +362,8 @@ class Arm:
             v.plan(v.more if v.good else ())
             if not v.way_there:
                 raise CannotPick(v.why)
-            v.later.append(v.list)
+            if v.found:
+                v.later.append(v.list)
             put = self._do(v.fetch)
         finally:
             v.to = None

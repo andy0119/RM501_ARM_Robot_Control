@@ -537,10 +537,16 @@ err("  同名要先問", lambda: K.bring(put_task("a.py", "def run(arm):\n    ar
 err("  沒有 run(arm) 不能匯入", lambda: K.bring(put_task("b.py", "def go():\n    pass\n")), ValueError, "run(arm)"); err("  寫錯會說第幾行", lambda: K.bring(put_task("c.py", "x = 1\ndef run(arm)\n")), ValueError, "第 2 行"); err("  別種檔案", lambda: K.bring(put_task("d.exe", "")), ValueError, ".py")
 r = Robot(simulate=True); r.zero(); r.enable(); go_task(f, r)
 ok("  執行、呼叫同資料夾的檔案、print 顯示在面板", said == ["hi 7", .5, "10 -10 -20 -80 0"] and r.grip is True, said)
+open(os.path.join(K.FOLDER, "helper_x.py"), "w").write("V = 12345\n"); go_task(f, r); ok("  同資料夾的檔案改了也會用新的", said[0] == "hi 12345", said)
 err("  出錯會說第幾行", lambda: go_task(put_task("e.py", "def run(arm):\n    arm.home()\n    arm.move(900, 0, 0)\n"), r), RuntimeError, "第 3 行")
 w = put_task("w.py", "def run(arm):\n    while True:\n        try: arm.wait(60)\n        except Exception: pass\n"); threading.Timer(.5, halt.set).start(); t0 = time.time(); err("  中止時任務自己攔不住", lambda: go_task(w, r), RuntimeError, "已停止"); ok("    馬上停", time.time() - t0 < 1.5 and r.enabled, time.time() - t0)
 w = put_task("m.py", "def run(arm):\n    arm.joints(60, 0, 0, -90, 0)\n    arm.joints(0, 0, 0, -90, 0)\n"); threading.Timer(.8, lambda: (halt.set(), r.stop())).start(); err("  移動中也能中止", lambda: go_task(w, r), RuntimeError, "已停止"); ok("    沒有走完", r.fb[0] < 55, r.fb[0])
 p = put_task("t.txt", "PTP A1 5, A2 -10, A3 -20, A4 -80, A5 0\nGRIP FALSE\n"); go_task(p, r); ok("  路徑程式也能當任務", abs(r.fb[0] - 5) < .3 and r.grip is False, r.fb)
+try: import cv2 as _cv
+except ImportError: pass
+else:
+    m = K.Arm(r, halt, said.append).item(450, -10, (30, 20), 20, 24, "紅"); ok("  自己的辨識結果可以拿去夾", abs(m.x - 450) < .01 and abs(m.size[0] - 30) < .1 and abs(m.angle - 20) < .1 and m.color == "紅" and abs(m.thing.h - .024) < 1e-9, (m.x, m.size, m.angle))
+    err("  大小不對會說", lambda: K.Arm(r, halt, said.append).item(450, 0, (0, 20)), ValueError, "大於 0")
 r.disable(); err("  馬達關了不會動", lambda: go_task(f, r), RuntimeError, "馬達"); r.close(); K.FOLDER = _kf
 ok("  附的任務都能用", [t.bad for t in K.listing()] == [""] * len(K.listing()) and len(K.listing()) >= 2 and TP.check(TP.load(os.path.join(K.FOLDER, "pick_and_place.txt")), C.HOME_POSE, (0, 0)), [t.name for t in K.listing()])
 import inspect as _ins, json as _js

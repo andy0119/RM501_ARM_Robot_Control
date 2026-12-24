@@ -184,7 +184,18 @@ def run(arm):
 
 - **Moving**: `arm.move` `arm.line` `arm.joints` `arm.home` `arm.close` `arm.open` `arm.table` `arm.speed` `arm.wait`
 - **Cameras**: `arm.find` `arm.check` `arm.pick` `arm.spot`; calculate the coordinates on the "Cameras" tab first
-- **Using another vision program**: `arm.photo()` gives you the picture; turn your pixel result into arm coordinates with `arm.to_table(x, y)`
+- **Using another vision program**: `arm.photo()` gives you the picture; turn your pixel result into arm coordinates with `arm.to_table`, then hand it to `arm.pick` with `arm.item`. The grip and the path are planned as usual:
+
+```python
+from my_vision import find_block            # your program, in the same folder as the task
+
+def run(arm):
+    arm.home()                              # move the arm out of the picture first
+    px, py = find_block(arm.photo())        # the picture is RGB
+    x, y = arm.to_table(px, py, height=24)
+    arm.pick(arm.item(x, y), to=(380, 200))
+```
+
 - **Path programs**: `arm.run("HOME")`
 
 Press "Help" on the "Tasks" tab for everything. Joint limits, stopping when an axis cannot follow and the watchdog also protect tasks, and they never go faster than the panel speed. **But a task is a real program: only import files you trust.** Included: `sort_colors.py` sorts by colour, `pick_and_place.txt` picks at fixed positions. Tested in simulation only so far

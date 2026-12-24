@@ -13,9 +13,8 @@ from tkinter import messagebox
 from . import config as C
 from . import path as P
 from .kinematics import fk, route
+from .look import AMBER, BAD, CARD, DIM, F, KEY, MOVE, OK, ON, SCREEN, TXT, wrap
 
-BG, CARD, KEY, ON, GREEN, TXT, DIM, AMBER, BAD = "#1c2127", "#272e36", "#3a4550", "#e8812a", "#2e9e5b", "#eef2f5", "#93a1ae", "#e0a526", "#ff8f8f"
-F = "Microsoft JhengHei UI"
 ROLES = ("out", "hand")
 NAME = {"out": tr("外面鏡頭"), "hand": tr("手臂鏡頭")}
 RATES = (10, 15, 30, 60)                    # 追蹤時可以選的每秒張數
@@ -38,12 +37,14 @@ class VisionTab:
         self.places, self.drop, self.way_drop, self.more, self.spots = None, None, [], [], None       # 放置點、放下的姿勢、去放的路徑
         self.fps, self.follow, self.stat, self.moving = C.TRACK_FPS, None, (0.0, 0.0, 0.0), 0.0
         self.draws, self.due, self.imgs, self.ready, self.later = {}, 0.0, {}, False, []
+        self.pw, self.ph = (400, 300) if box.winfo_screenwidth() >= 1600 and box.winfo_screenheight() >= 1000 else (290, 217)      # 畫面大小
+        self.drawn = None, (), []
         self.sets = []                      # [(哪一頁, {角色: 標題}, {角色: 畫面})]，兩頁都有畫面，只更新看得到的那一頁
         self.eyes(box)
         self.num = self.row(tr("準備"))
-        self.link = self.add(tr("接上鏡頭"), self.connect, GREEN)
+        self.link = self.add(tr("接上鏡頭"), self.connect)
         self.add(tr("鏡頭校正"), self.open_lens)
-        self.setup = self.add(tr("安裝套件"), self.install, AMBER)
+        self.setup = self.add(tr("安裝套件"), self.install)
         self.offer()
         self.note = self.words(box)
 
@@ -53,7 +54,7 @@ class VisionTab:
         self.eyes(box)
         self.sets[1][2]["out"].bind("<Button-1>", self.click)
         self.count = self.row(tr("1 算座標"))
-        for t, f, c in ((tr("拍這個姿勢"), self.shoot, KEY), (tr("自動拍"), self.auto, GREEN), (tr("計算"), self.solve, GREEN), (tr("重來"), self.reset, KEY)):
+        for t, f, c in ((tr("拍這個姿勢"), self.shoot, KEY), (tr("自動拍"), self.auto, MOVE), (tr("計算"), self.solve, KEY), (tr("重來"), self.reset, KEY)):
             self.add(t, f, c)
         self.where = self.row(tr("2 找物體"))
         tk.Label(self.line, text=tr("高度 mm"), bg=CARD, fg=DIM, font=(F, 10)).pack(side="left", padx=(2, 2))
@@ -62,13 +63,13 @@ class VisionTab:
         self.add(tr("拍空桌面"), self.shoot_empty)
         self.color = self.add("", self.ask_color)
         self.choose_color(None)
-        self.add(tr("找物體"), self.search, GREEN)
+        self.add(tr("找物體"), self.search)
         self.chase = self.add(tr("追蹤"), self.toggle_follow)
         self.speed = self.add("%d fps" % self.fps, self.next_rate)
         self.row(tr("3 確認"))
-        self.add(tr("手臂鏡頭確認"), self.confirm, GREEN)
+        self.add(tr("手臂鏡頭確認"), self.confirm, MOVE)
         self.row(tr("4 夾取"))
-        for t, f, c in ((tr("換夾法"), self.next_way, KEY), (tr("移到前面"), self.above, KEY), (tr("放置點"), self.open_spots, KEY), (tr("去夾"), self.pickup, GREEN), (tr("寫進程式"), self.write, KEY)):
+        for t, f, c in ((tr("換夾法"), self.next_way, KEY), (tr("移到前面"), self.above, MOVE), (tr("放置點"), self.open_spots, KEY), (tr("去夾"), self.pickup, MOVE), (tr("寫進程式"), self.write, KEY)):
             self.add(t, f, c)
         self.news = self.words(box)
 
@@ -80,21 +81,21 @@ class VisionTab:
         for r in ROLES:
             f = tk.Frame(v, bg=CARD)
             f.pack(side="left", padx=2)
-            head[r] = tk.Label(f, text=NAME[r], bg=CARD, fg=ON, font=(F, 10, "bold"), anchor="w")
+            head[r] = tk.Label(f, text=NAME[r], bg=CARD, fg=TXT, font=(F, 10, "bold"), anchor="w")
             head[r].pack(fill="x")
-            cv[r] = tk.Canvas(f, width=290, height=217, bg="#0d1014", highlightthickness=0)
+            cv[r] = tk.Canvas(f, width=self.pw, height=self.ph, bg=SCREEN, highlightthickness=0)
             cv[r].pack()
         self.sets.append((box, head, cv))
 
     def words(self, box):
-        n = tk.Label(box, text="", bg=CARD, fg=TXT, font=(F, 10), anchor="nw", justify="left", wraplength=580)
+        n = wrap(tk.Label(box, text="", bg=CARD, fg=TXT, font=(F, 10), anchor="nw", justify="left", wraplength=580))
         n.pack(fill="both", expand=True, padx=4, pady=4)
         return n
 
     def row(self, name):
         f = self.line = tk.Frame(self.sets[-1][0], bg=CARD)
         f.pack(fill="x", pady=(4, 0))
-        tk.Label(f, text=name, bg=CARD, fg=ON, font=(F, 11, "bold"), width=8, anchor="w").pack(side="left")
+        tk.Label(f, text=name, bg=CARD, fg=TXT, font=(F, 11, "bold"), width=8, anchor="w").pack(side="left")
         s = tk.Label(f, text="", bg=CARD, fg=DIM, font=(F, 10), anchor="e")
         s.pack(side="right", padx=4)
         return s
@@ -186,24 +187,24 @@ class VisionTab:
         self.due = now + (.6 if self.room else .15)
         self.num.configure(text=tr("模擬鏡頭") if self.room else "")
         self.count.configure(text=tr("手臂 %d 張、外面 %d 張") % (len(self.shots), len(self.outs)) + (tr("　已算好") if self.cal else ""),
-                             fg="#5fd38d" if self.cal else DIM)
+                             fg=OK if self.cal else DIM)
         if self.follow:
             self.show_follow()
         for r in ROLES:
             c, cv = self.cams.get(r), on[2][r]
-            on[1][r].configure(text=(tr("%s　模擬畫面") if self.room else tr("%s　實際畫面") if c else "%s") % NAME[r], fg=AMBER if self.room else ON)
+            on[1][r].configure(text=(tr("%s　模擬畫面") if self.room else tr("%s　實際畫面") if c else "%s") % NAME[r], fg=TXT)
             img = None if not c else c.view() if self.room else c.frame
             if img is None or not self.room and c.error:
                 cv.delete("all")
-                cv.create_text(145, 108, text=tr("還沒接上") if not c else (not self.room and c.error) or tr("等待影像…"), fill=AMBER, width=270)
+                cv.create_text(self.pw / 2, self.ph / 2, text=tr("還沒接上") if not c else (not self.room and c.error) or tr("等待影像…"), fill=AMBER, width=self.pw - 20)
                 continue
             self.paint(r, img, cv, on is self.sets[1])
 
     def paint(self, r, img, cv, marks):
         """marks = 要不要畫出找到的物體。"""
         from .camera import ppm, shrink
-        k = min(290 / img.shape[1], 217 / img.shape[0])
-        self.imgs[r] = tk.PhotoImage(data=ppm(shrink(img, 290, 217)))
+        k = min(self.pw / img.shape[1], self.ph / img.shape[0])
+        self.imgs[r] = tk.PhotoImage(data=ppm(shrink(img, self.pw, self.ph)))
         cv.delete("all")
         cv.create_image(0, 0, image=self.imgs[r], anchor="nw")
         if not marks:
@@ -254,7 +255,7 @@ class VisionTab:
             if not box:
                 raise RuntimeError("\n".join(bad))
             return "　".join(bad) or tr("鏡頭已接上")
-        self.p.work(tr("連接相機中…"), go, done)
+        self.p.work(tr("連接相機中…"), go, done, False)
 
     def attach(self, box):
         if not self.p.alive:
@@ -309,7 +310,7 @@ class VisionTab:
             importlib.invalidate_caches()
             self.later.append(self.offer)
             return tr("安裝完成")
-        self.p.work(tr("正在安裝 %s，可能要幾分鐘…") % "opencv-python, pypylon", go, done)
+        self.p.work(tr("正在安裝 %s，可能要幾分鐘…") % "opencv-python, pypylon", go, done, False)
 
     # ---------- 拍照 ----------
     def arm_ok(self):
@@ -385,7 +386,7 @@ class VisionTab:
         def done():
             a, b = box[0]
             return tr("手臂鏡頭：%s　外面鏡頭：%s") % tuple(tr("拍到了") if v else tr("看不到板子") for v in (a, b))
-        self.p.work(tr("拍照中"), lambda: box.append(self.take()), done)
+        self.p.work(tr("拍照中"), lambda: box.append(self.take()), done, False)
 
     def ready_to_move(self, why):
         """手臂要動之前的檢查和詢問。"""
@@ -472,7 +473,7 @@ class VisionTab:
             t += tr("\n這是練習，沒有存檔") if self.room else tr("\n已存檔。鏡頭、外面的支架或底板動過，就要重新拍")
             self.later.append(lambda: self.show(t, TXT if ok else AMBER))
             return tr("座標算好了")
-        self.p.work(tr("計算中…"), lambda: box.append(H.solve(list(self.shots), list(self.outs))), done)
+        self.p.work(tr("計算中…"), lambda: box.append(H.solve(list(self.shots), list(self.outs))), done, False)
 
     # ---------- 找物體 ----------
     def height(self):
@@ -526,7 +527,7 @@ class VisionTab:
         def done():
             self.later.append(self.list)
             return tr("找到 %d 個物體") % len(self.found)
-        self.p.work(tr("找物體中"), go, done)
+        self.p.work(tr("找物體中"), go, done, False)
 
     def look(self, role):
         """拍一張桌上的物體。模擬時桌上可能還放著校正板，先換成方塊。"""
@@ -571,6 +572,15 @@ class VisionTab:
         self.near = out + [t for t in near if all(t is not k and np.hypot(t.x - k.x, t.y - k.y) > .012 for k in out)]
         self.found = self.loose(out)
         self.sel, self.good, self.moving, self.ways, self.why = None, None, 0.0, [], ""
+
+    def blocks(self, xy):
+        """程式知道桌上有什麼，畫在 3D 圖上。沒有變就用上次算好的。"""
+        t = self.obstacles() if self.places else []
+        key = [id(v) for v in t], list(xy)
+        if key != self.drawn[0]:
+            from .rehearse import boxes
+            self.drawn = key, boxes(t, xy), t
+        return self.drawn[1]
 
     def eye(self):
         """外面鏡頭的位置 (m)，沒有就是 None。"""

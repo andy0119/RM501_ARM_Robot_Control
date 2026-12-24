@@ -713,6 +713,37 @@ else:
     d = nic(b"acA1440-220uc", b"Bayer RG 8"); c = seen(_cam.start(NI.devices()[0])); d.bad["GetImageData"] = 0xBFF6900C; seen(c, lambda c: c.error); ok("相機線掉了會說", "中斷" in (c.error or ""), c.error); c.close(); NI._dll = None
     ok("沒有裝 NI 驅動：就是沒有相機", os.name == "nt" or NI.devices() == [])
 
+# --- 預演：替身手臂先做一遍 ---
+from rm501 import rehearse as RH, task as K, path as P
+import tempfile, threading
+def film(what, q=C.HOME_POSE, speed=1.0, eyes=None, user=None):
+    """what = 路徑程式的文字，或 def run(arm) 的檔案內容。回傳 (Show, 說過的話)。"""
+    g, said = RH.Ghost(q, [0, 0], None, speed, user), []
+    if "def run" not in what: return RH.act(g, lambda: RH.program(g, what)), said
+    f = os.path.join(tempfile.mkdtemp(), "x.py"); open(f, "w", encoding="utf-8").write(what)
+    return RH.act(g, lambda: K.start(K.Task(f), RH.Actor(g, g.halt, said.append, eyes and eyes(g), g.xy, 24.0, lambda k: setattr(g, "override", speed * k)))), said
+_t = "PTP A1 20, A2 -30, A3 -60, A4 -60, A5 10\nLIN X 330, Y 100, Z 100\nGRIP TRUE\nWAIT 0.5\nTABLE X 1500, Y 0\n"
+r = Robot(simulate=True); r.zero(); r.enable(); r.override = r.xy.override = 1.0; r.xy.homed = True; t0 = time.time(); P.run(r, _t, threading.Event()); t0 = time.time() - t0
+v, _ = film(_t); ok("預演：時間和真的跑一次差不多", not v.why and abs(v.secs - t0) < .08 * t0 + .3, (v.secs, t0)); ok("  停在同一個地方", max(abs(a - b) for a, b in zip(v.frames[-1][1], r.fb)) < .3 and v.frames[-1][2] == [1500, 0] and v.frames[-1][3] is True, v.frames[-1]); r.close()
+ok("  速度一半，時間大約兩倍", 1.6 < film("HOME\nPTP A1 40, A2 0, A3 0, A4 -90, A5 0\n", speed=.5)[0].secs / film("HOME\nPTP A1 40, A2 0, A3 0, A4 -90, A5 0\n")[0].secs < 2.1)
+v, _ = film("LOOP\nPTP A1 5, A2 0, A3 0, A4 -90, A5 0\nHOME\nENDLOOP"); ok("  LOOP 只演一圈", v.full and not v.why and max(f[1][0] for f in v.frames) > 4.9 and abs(v.frames[-1][1][0]) < .1, v.summary())
+_m, RH.MOST = RH.MOST, 3000; v, _ = film("def run(arm):\n    while True:\n        arm.joints(5, 0, 0, -90, 0)\n        arm.joints(0, 0, 0, -90, 0)\n"); ok("  一直重複的任務會自己停", v.full and not v.why, v.summary()); RH.MOST = _m
+v, w = film("def run(arm):\n    arm.move(320, 0, 100)\n    arm.wait(2)\n    print('好')\n    x = 900\n    arm.move(x, 0, 100)\n"); ok("  走不到的地方會停下來說原因", "第 6 行" in v.why and w == ["好"] and v.secs > 3, (v.why, v.secs))
+_e = threading.Event(); _e.set(); ok("  按中止就停", len(film(_t, user=_e)[0].frames) <= 2)
+v, _ = film("def run(arm):\n    arm.grab(400, 0, 15, 70)\n    arm.put(300, 200, 17, 70)\n"); a, b = [f for f in v.frames if f[5]], v.blocks(v.frames[-1])
+ok("  夾著的東西跟著夾爪走，放下後留在那裡", len(a) > 50 and len(b) == 1 and max(abs(p - k) for p, k in zip(RH.middle(b[0]), (.3, .2, .017))) < .002, (v.why, b and RH.middle(b[0])))
+try: from rm501 import handeye as _he, places as _pl
+except ImportError: print("(沒有 opencv，跳過鏡頭任務的預演)")
+else:
+    from types import SimpleNamespace as _NS
+    from rm501 import vision_tab as _vt
+    _r, _rm = Robot(simulate=True), _he.Room(); _pan = _NS(r=_r, sim=True, pct=100); _v = _vt.VisionTab.__new__(_vt.VisionTab)
+    _v.__dict__.update(p=_pan, H=_he, room=_rm, lens=dict(_rm.cams), ready=True, cal=None, empty=None, found=[], near=[], ways=[], more=[], around=[], sel=None, good=None, places=_pl.Places(None), cams={k: _vt.SimCam(_rm, k, _pan) for k in ("out", "hand")})
+    _v.places.set({_he.COLORS[0]: (.38, .22), _he.COLORS[3]: (.40, -.20)}); _was = list(_rm.cubes)
+    v, w = film("def run(arm):\n    print(arm.collect())\n", eyes=lambda g: RH.Eyes(_v, g, 100))
+    ok("  鏡頭任務：每個都夾、都放好", not v.why and w[-1] == "2" and sum(1 for a, b in zip(v.frames, v.frames[1:]) if b[5] and not a[5]) == 2, (v.why, w))
+    ok("  面板的鏡頭、方塊、放置點都沒變，真的手臂沒動", _rm.cubes == _was and _rm.show == "board" and not _v.cal and not _v.found and not any(_v.places.put.values()) and _r.fb == list(C.HOME_POSE) and not _r.enabled, (_rm.cubes, _rm.show)); _r.close()
+
 # --- 英文翻譯：每一句顯示的中文都要有英文 ---
 import ast as _ast, glob as _glob, json as _json, re as _re
 _en = _json.load(open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "rm501", "lang_en.json"), encoding="utf-8"))

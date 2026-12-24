@@ -3,9 +3,8 @@ from .lang import tr
 import tkinter as tk
 from . import steps as S
 from .kinematics import fk
+from .look import AMBER, BAD, BG, CARD, DIM, F, KEY, MOVE, ON, RUN, TXT, wrap
 
-BG, CARD, KEY, ON, GREEN, TXT, DIM, AMBER, BAD = "#1c2127", "#272e36", "#3a4550", "#e8812a", "#2e9e5b", "#eef2f5", "#93a1ae", "#e0a526", "#ff8f8f"
-F = "Microsoft JhengHei UI"
 HELP = tr("固定位置：用左邊的按鈕把手臂移到物體那裡，按「在這裡夾」，再移到要放的地方，按「放在這裡」。\n用鏡頭找：按「鏡頭找來夾」。")
 
 
@@ -14,10 +13,10 @@ class StepBox:
         self.tab, self.p, self.task, self.bad, self.lit = tab, tab.p, None, {}, None
         self.head = tk.Frame(box, bg=CARD)
         self.head.pack(fill="x", pady=(4, 0))
-        tk.Label(self.head, text=tr("步驟"), bg=CARD, fg=ON, font=(F, 11, "bold")).pack(side="left", padx=(2, 8))
+        tk.Label(self.head, text=tr("步驟"), bg=CARD, fg=TXT, font=(F, 11, "bold")).pack(side="left", padx=(2, 8))
         self.keys = [self.key(self.head, "▲", lambda: self.shift(-1)), self.key(self.head, "▼", lambda: self.shift(1)),
                      self.key(self.head, tr("修改"), self.change), self.key(self.head, tr("刪除"), self.drop),
-                     self.key(self.head, tr("只跑這一步"), lambda: self.tab.run(self.now().line), GREEN)]
+                     self.key(self.head, tr("只跑這一步"), lambda: self.tab.run(self.now().line), MOVE)]
         self.loop = self.key(self.head, "", self.ask_times)
         self.loop.pack(side="right", padx=2, ipadx=4)
         b = tk.Frame(box, bg=CARD)
@@ -30,11 +29,11 @@ class StepBox:
         s.configure(command=self.box.yview)
         self.box.bind("<Double-Button-1>", lambda e: self.p.try_(self.change))
         self.box.bind("<<ListboxSelect>>", lambda e: self.tell())
-        self.note = tk.Label(box, text="", bg=CARD, fg=DIM, font=(F, 10), anchor="nw", justify="left", wraplength=580, height=3)
+        self.note = wrap(tk.Label(box, text="", bg=CARD, fg=DIM, font=(F, 10), anchor="nw", justify="left", wraplength=580, height=3))
         self.note.pack(fill="x")
         rec = lambda n: lambda: self.record(n)
-        for name, row in ((tr("記下手臂現在的位置"), ((tr("在這裡夾"), rec("grab"), GREEN), (tr("放在這裡"), rec("put"), GREEN), (tr("移到這裡"), rec("move"), KEY), (tr("直線到這裡"), rec("line"), KEY))),
-                          (tr("加動作"), ((tr("鏡頭找來夾"), lambda: self.fill("collect"), GREEN), (tr("鏡頭看一下"), lambda: self.fill("see"), KEY), (tr("回原點"), lambda: self.add(S.Step("home")), KEY),
+        for name, row in ((tr("記下手臂現在的位置"), ((tr("在這裡夾"), rec("grab"), KEY), (tr("放在這裡"), rec("put"), KEY), (tr("移到這裡"), rec("move"), KEY), (tr("直線到這裡"), rec("line"), KEY))),
+                          (tr("加動作"), ((tr("鏡頭找來夾"), lambda: self.fill("collect"), KEY), (tr("鏡頭看一下"), lambda: self.fill("see"), KEY), (tr("回原點"), lambda: self.add(S.Step("home")), KEY),
                                        (tr("夾緊"), lambda: self.add(S.Step("close")), KEY), (tr("打開"), lambda: self.add(S.Step("open")), KEY), (tr("等待"), lambda: self.fill("wait"), KEY)))):
             f = tk.Frame(box, bg=CARD)
             f.pack(fill="x", pady=1)
@@ -43,7 +42,7 @@ class StepBox:
                 self.keys.append(self.key(f, t, c, col))
 
     def key(self, box, text, cmd, color=KEY):
-        b = self.p.btn(box, text, lambda: self.p.try_(cmd), color, 10, pady=2, disabledforeground="#66727e")
+        b = self.p.btn(box, text, lambda: self.p.try_(cmd), color, 10, pady=2)
         b.pack(side="left", padx=2, ipadx=4)
         return b
 
@@ -155,7 +154,7 @@ class StepBox:
         if self.lit is not None and self.lit < self.box.size():
             self.box.itemconfigure(self.lit, bg=BG)
         if i is not None:
-            self.box.itemconfigure(i, bg="#8a4a17")
+            self.box.itemconfigure(i, bg=RUN)
             self.box.selection_clear(0, "end")
             self.box.selection_set(i)
             self.box.see(i)
@@ -180,7 +179,7 @@ class Form:
             self.get[k] = getattr(self, "_" + kind)(f, step.v[k], name)
         self.msg = tk.Label(w, text="", bg=BG, fg=AMBER, font=(F, 10), anchor="w", justify="left", wraplength=380)
         self.msg.grid(row=20, column=0, columnspan=3, sticky="ew", pady=(6, 0))
-        self.p.btn(w, tr("確定"), self.ok, GREEN, 12).grid(row=21, column=0, columnspan=3, sticky="ew", ipady=3, pady=(8, 0))
+        self.p.btn(w, tr("確定"), self.ok, ON, 12).grid(row=21, column=0, columnspan=3, sticky="ew", ipady=3, pady=(8, 0))
 
     def _num(self, f, v, name, whole=False):
         s = tk.StringVar(value="" if v in (None, S.MUST) else "%g" % v)

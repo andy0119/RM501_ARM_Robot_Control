@@ -11,9 +11,8 @@ from . import steps as S
 from . import task as K
 from .path_box import PathBox
 from .step_box import StepBox
+from .look import BAD, BG, CARD, DIM, F, KEY, ON, TXT, wrap
 
-BG, CARD, KEY, ON, GREEN, TXT, DIM, AMBER, BAD = "#1c2127", "#272e36", "#3a4550", "#e8812a", "#2e9e5b", "#eef2f5", "#93a1ae", "#e0a526", "#ff8f8f"
-F = "Microsoft JhengHei UI"
 
 
 class TaskTab:
@@ -30,7 +29,7 @@ class TaskTab:
         box = self.pages[0][1]
         t = tk.Frame(box, bg=CARD)
         t.pack(fill="x", pady=4)
-        for n, f, c in ((tr("新任務"), self.ask_new, GREEN), (tr("匯入"), self.bring, KEY), (tr("改名"), self.rename, KEY), (tr("刪除任務"), self.remove, "#8a3a3a"), (tr("程式碼"), self.edit, KEY),
+        for n, f, c in ((tr("＋ 新任務"), self.ask_new, KEY), (tr("匯入"), self.bring, KEY), (tr("改名"), self.rename, KEY), (tr("刪除任務"), self.remove, KEY), (tr("程式碼"), self.edit, KEY),
                         (tr("開啟資料夾"), self.folder, KEY), (tr("重新整理"), self.scan, KEY)):
             panel.btn(t, n, lambda f=f: panel.try_(f), c, 10, pady=2).pack(side="left", padx=2, ipadx=6)
         b = tk.Frame(box, bg=CARD)
@@ -43,11 +42,11 @@ class TaskTab:
         s.configure(command=self.box.yview)
         self.box.bind("<<ListboxSelect>>", lambda e: self.show())
         self.box.bind("<Delete>", lambda e: panel.try_(self.remove))
-        self.note = tk.Label(box, text="", bg=CARD, fg=DIM, font=(F, 10), anchor="nw", justify="left", wraplength=580, height=2)
+        self.note = wrap(tk.Label(box, text="", bg=CARD, fg=DIM, font=(F, 10), anchor="nw", justify="left", wraplength=580, height=2))
         self.note.pack(fill="x", pady=(4, 0))
         self.list, self.write = tk.Frame(box, bg=CARD), tk.Frame(box, bg=CARD)      # 選到哪一種任務就顯示哪一塊
         self.steps, self.path = StepBox(self, self.list), PathBox(self, self.write)
-        self.log = tk.Text(box, height=5, width=40, bg=BG, fg=TXT, relief="flat", font=(F, 10), state="disabled", wrap="word", padx=6, pady=4)
+        self.log = tk.Text(box, highlightthickness=0, height=5, width=40, bg=BG, fg=TXT, relief="flat", font=(F, 10), state="disabled", wrap="word", padx=6, pady=4)
         self.turn(0)
 
     def turn(self, k):
@@ -73,7 +72,7 @@ class TaskTab:
         self.items = K.listing()
         self.box.delete(0, "end")
         for i, t in enumerate(self.items):
-            self.box.insert("end", " %s　(%s)" % (t.name, os.path.basename(t.file)))
+            self.box.insert("end", " %s　　%s" % (t.name, tr("壞掉的檔案") if t.bad else tr("路徑程式") if not t.py else tr("步驟") if t.plan else "Python"))
             if t.bad:
                 self.box.itemconfigure(i, fg=DIM)
         files = [t.file for t in self.items]
@@ -91,7 +90,7 @@ class TaskTab:
 
     def show(self, step=None):
         t = self.now() if self.box.curselection() else None
-        self.note.configure(text=(t.bad or t.note) if t else tr("還沒有任務。按「新任務」自己加步驟，或按「匯入」選一個 .py、.txt 或 .m 檔"), fg=BAD if t and t.bad else DIM)
+        self.note.configure(text=os.path.basename(t.file) + "　" + (t.bad or t.note) if t else tr("還沒有任務。按「新任務」自己加步驟，或按「匯入」選一個 .py、.txt 或 .m 檔"), fg=BAD if t and t.bad else DIM)
         path = t if t and not t.py and not t.bad else None
         self.path.show(path)
         self.steps.show(None if path else t, step)
@@ -178,6 +177,51 @@ class TaskTab:
     def go(self):
         """下面的「執行」：看著哪一頁就做哪一頁的事。"""
         self.p.vision.pickup() if self.picking else self.run()
+
+    def rehearse(self):
+        """下面的「預演」：替身手臂在 3D 圖上先做一遍。真的手臂不動，馬達不用開。"""
+        from . import rehearse as R
+        p, v = self.p, self.p.vision
+        p.idle()
+        self.scan()                             # 檔案可能剛改過
+        q, base = p.start()
+        g = R.Ghost(q, base, p.r.grip if hasattr(type(p.r), "command") else None, p.pct / 100, p.halt)
+        t = None if self.picking else self.now()
+        if t is None:
+            v.need_cal()
+            v.path_now()
+            text, g.boxes = v.program(), R.boxes(v.near + v.places.all(), base)
+        elif t.bad:
+            raise RuntimeError(t.bad)
+        elif not t.py:
+            self.path.steps()                   # 有問題的話，先說是哪一行
+            text = self.path.text()
+        if t is None or not t.py:
+            lines, do = dict(enumerate(text.splitlines(), 1)), lambda: R.program(g, text)
+        else:
+            if t.plan and not t.plan.steps:
+                raise RuntimeError(tr("這個任務還沒有步驟，先用下面的按鈕加"))
+            h, eyes = 24.0, None
+            try:                                # 用不到鏡頭的任務，沒有鏡頭也能預演
+                v.unfollow()
+                v.open()
+                h, eyes = v.height() * 1000, R.Eyes(v, g, p.pct)
+            except Exception:
+                pass
+            with open(t.file, encoding="utf-8-sig") as f:
+                lines = {i: a.strip() for i, a in enumerate(f, 1)}
+            lines.update({s.line: "%d　%s" % (i, s.text()) for i, s in enumerate(t.plan.steps if t.plan else (), 1)})
+            self.clear()
+            arm = R.Actor(g, g.halt, lambda s: self.lines.append(R.clock(g.t) + "  " + s), eyes, g.xy, h, lambda k: setattr(g, "override", p.pct / 100 * k))
+            do = lambda: K.start(t, arm)
+        film = []
+        p.work(tr("預演計算中…"), lambda: film.append(R.act(g, do)), "", False)
+
+        def play():
+            p.show_tab(tr("3D 軌跡"))
+            p.replay.load(film[0], lines)
+            p.say(film[0].summary(), BAD if film[0].why else TXT)
+        p.next = play
 
     def run(self, only=None):
         """執行選到的任務。only = 只執行第幾行那一步。"""

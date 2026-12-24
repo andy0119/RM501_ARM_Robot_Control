@@ -5,9 +5,8 @@ import time
 import tkinter as tk
 from . import config as C
 from .kinematics import fk
+from .look import AMBER, BAD, BG, CARD, DIM, F, KEY, MOVE, ON, TXT
 
-BG, CARD, KEY, ON, GREEN, TXT, DIM, AMBER = "#1c2127", "#272e36", "#3a4550", "#e8812a", "#2e9e5b", "#eef2f5", "#93a1ae", "#e0a526"
-F = "Microsoft JhengHei UI"
 
 
 class Spots:
@@ -20,7 +19,7 @@ class Spots:
         w.bind("<Escape>", lambda e: self.p.kill())             # Esc 在哪個視窗都是停止
         t = tk.Frame(w, bg=BG)
         t.pack(fill="x")
-        for n, f, c in ((tr("自動找標籤"), self.scan, GREEN), (tr("讀眼前的標籤"), self.read, KEY), (tr("印標籤"), self.sheet, KEY)):
+        for n, f, c in ((tr("自動找標籤"), self.scan, MOVE), (tr("讀眼前的標籤"), self.read, KEY), (tr("印標籤"), self.sheet, KEY)):
             self.key(t, n, f, c).pack(side="left", padx=2, ipadx=6, ipady=2)
         g = tk.Frame(w, bg=CARD, padx=12, pady=8)
         g.pack(fill="both", expand=True, pady=10)
@@ -29,7 +28,7 @@ class Spots:
         self.rows = {}
         for i, k in enumerate(C.TAGS, 1):
             c = tags.color(k)
-            tk.Label(g, text=str(k), bg=CARD, fg=ON, font=(F, 12, "bold")).grid(row=i, column=0, padx=6)
+            tk.Label(g, text=str(k), bg=CARD, fg=TXT, font=(F, 12, "bold")).grid(row=i, column=0, padx=6)
             tk.Label(g, text=c, bg=CARD, fg=TXT, font=(F, 12)).grid(row=i, column=1, padx=6)
             xy = tk.StringVar(), tk.StringVar()
             for j, s in enumerate(xy):
@@ -41,7 +40,7 @@ class Spots:
             self.key(g, tr("用手臂位置"), lambda c=c: self.here(c)).grid(row=i, column=5, padx=2, ipadx=4)
             self.key(g, tr("收走了"), lambda c=c: self.took(c)).grid(row=i, column=6, padx=2, ipadx=4)
             self.rows[c] = xy + (n,)
-        self.key(w, tr("存好"), self.store, GREEN).pack(fill="x", ipady=3)
+        self.key(w, tr("存好"), self.store, ON).pack(fill="x", ipady=3)
         self.msg = tk.Label(w, text="", bg=BG, fg=TXT, font=(F, 10), anchor="w", justify="left", wraplength=560)
         self.msg.pack(fill="x", pady=(8, 0))
         self.fill(tr("X 是手臂前方，Y 是左右 (站在手臂後面，左邊是正的)。空白 = 夾好後停在原地，不放。\n同一種顏色放第二個時，會自動往旁邊排開。離手臂底座 42 ~ 44 cm 最好用"))
@@ -55,7 +54,7 @@ class Spots:
             self.p.say("")
             fn()
         except Exception as e:
-            self.p.say(str(e), "#ff8f8f")
+            self.p.say(str(e), BAD)
             if self.w.winfo_exists():
                 self.msg.configure(text=str(e), fg=AMBER)
 

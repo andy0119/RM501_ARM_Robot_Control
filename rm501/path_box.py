@@ -7,9 +7,8 @@ import tkinter as tk
 from tkinter import messagebox
 from . import path as P
 from .kinematics import fk
+from .look import AMBER, BAD, BG, CARD, DIM, F, KEY, MOVE, OK, RUN, TXT, wrap
 
-BG, CARD, KEY, GREEN, TXT, DIM, AMBER, BAD = "#1c2127", "#272e36", "#3a4550", "#2e9e5b", "#eef2f5", "#93a1ae", "#e0a526", "#ff8f8f"
-F = "Microsoft JhengHei UI"
 WORDS = (("cmd", r"\b(PTP|LIN|PTP_REL|LIN_REL|HOME|TABLE|GRIP|WAIT|CONT|C_DIS|C_PTP|TRUE|FALSE|OFF)\b"), ("key", r"(?<!\w)(A[1-5](?!\d)|R[XYZ](?!\w)|[XYZPV](?![A-Za-z_]))"),
          ("log", r"\b(FOR|TO|STEP|ENDFOR|LOOP|ENDLOOP|WHILE|ENDWHILE|IF|THEN|ELSE|ENDIF|DEF|END|AND|OR|NOT|BASE|TOOL)\b"))
 BLOCK = r"(?i)\s*(FOR|LOOP|WHILE|IF|ELSE|DEF)\b"          # 下一行要縮排
@@ -23,11 +22,11 @@ class PathBox:
         self.seen = self.calc = self.running = self.lit = None
         t = tk.Frame(box, bg=BG)
         mono = ("Consolas", 13)
-        self.num = tk.Text(t, width=4, height=12, bg=CARD, fg=DIM, relief="flat", font=mono, state="disabled", takefocus=0, padx=4, pady=4, cursor="arrow")
+        self.num = tk.Text(t, highlightthickness=0, width=4, height=12, bg=CARD, fg=DIM, relief="flat", font=mono, state="disabled", takefocus=0, padx=4, pady=4, cursor="arrow")
         self.num.pack(side="left", fill="y")
         bar = tk.Scrollbar(t)
         bar.pack(side="right", fill="y")
-        self.ed = tk.Text(t, width=46, height=12, bg=BG, fg=TXT, insertbackground="white", insertwidth=3, relief="flat", font=mono, undo=True,
+        self.ed = tk.Text(t, highlightthickness=0, width=46, height=12, bg=BG, fg=TXT, insertbackground="white", insertwidth=3, relief="flat", font=mono, undo=True,
                           wrap="none", padx=6, pady=4, selectbackground="#3d5a73")
         self.ed.pack(side="left", fill="both", expand=True)
 
@@ -40,25 +39,24 @@ class PathBox:
         self.ed.bind("<Tab>", lambda e: (self.ed.insert("insert", "  "), "break")[1])
         self.ed.bind("<Return>", self.newline)
         for g, k in (("cur", dict(background="#262e36")), ("cmd", dict(foreground="#ffa95c")), ("key", dict(foreground="#7cc4ff")), ("log", dict(foreground="#d59bff")),
-                     ("rem", dict(foreground="#7d8b98")), ("bad", dict(background="#5c2529")), ("now", dict(background="#8a4a17"))):
+                     ("rem", dict(foreground="#7d8b98")), ("bad", dict(background="#5c2529")), ("now", dict(background=RUN))):
             self.ed.tag_configure(g, **k)
         self.ed.tag_raise("sel")
-        self.info = tk.Label(box, text="", bg=CARD, fg=DIM, font=(F, 10), anchor="nw", justify="left", height=2, wraplength=580)
+        self.info = wrap(tk.Label(box, text="", bg=CARD, fg=DIM, font=(F, 10), anchor="nw", justify="left", height=2, wraplength=580))
         g = tk.Frame(box, bg=CARD)
         put = lambda text: lambda: self.insert(text)
-        B = ((tr("記錄位置 PTP"), lambda: self.teach(False), GREEN), (tr("記錄位置 LIN"), lambda: self.teach(True), GREEN),
-             (tr("回原點 HOME"), put("HOME"), KEY), (tr("移到此行"), self.goto, KEY),
-             (tr("PTP 關節"), put("PTP A1 0, A2 -30, A3 -60, A4 -60, A5 0"), KEY), (tr("PTP 座標"), put("PTP X 320, Y 0, Z 100"), KEY),
-             (tr("LIN 直線"), put("LIN X 320, Y 0, Z 50, V 30"), KEY), (tr("CONT 圓滑"), self.toggle_cont, KEY), (tr("等待"), put("WAIT 1"), KEY),
-             ("GRIP TRUE", put("GRIP TRUE"), KEY), ("GRIP FALSE", put("GRIP FALSE"), KEY),
-             (tr("底板移動"), put("TABLE X 0, Y 0"), KEY), (tr("點位 P1"), put("P1 = {X 320, Y 0, Z 100}"), KEY),
-             (tr("BASE 座標系"), put("BASE = {X 300, Y 0, Z 0, A 0}"), KEY), (tr("TOOL 工具"), put("TOOL = {Z 0}"), KEY),
-             (tr("FOR 幾次"), put("FOR I = 1 TO 3\n  \nENDFOR"), KEY), (tr("LOOP 一直重複"), put("LOOP\n  \nENDLOOP"), KEY),
-             (tr("IF 判斷"), put("IF I == 2 THEN\n  \nELSE\n  \nENDIF"), KEY), (tr("副程式"), put("DEF PICK()\n  \nEND"), KEY))
-        for k, (n, f, col) in enumerate(B):
-            self.p.btn(g, n, lambda f=f: self.p.try_(f), col, 10).grid(row=k // 5, column=k % 5, padx=2, pady=1, sticky="ew", ipady=1)
-        for k in range(5):
-            g.columnconfigure(k, weight=1, uniform="b")
+        B = ((tr("記錄"), ((tr("記錄位置 PTP"), lambda: self.teach(False)), (tr("記錄位置 LIN"), lambda: self.teach(True)), (tr("移到此行"), self.goto))),
+             (tr("移動"), ((tr("PTP 關節"), put("PTP A1 0, A2 -30, A3 -60, A4 -60, A5 0")), (tr("PTP 座標"), put("PTP X 320, Y 0, Z 100")),
+                         (tr("LIN 直線"), put("LIN X 320, Y 0, Z 50, V 30")), (tr("CONT 圓滑"), self.toggle_cont), (tr("回原點 HOME"), put("HOME")), (tr("底板移動"), put("TABLE X 0, Y 0")))),
+             (tr("夾爪、座標"), (("GRIP TRUE", put("GRIP TRUE")), ("GRIP FALSE", put("GRIP FALSE")), (tr("點位 P1"), put("P1 = {X 320, Y 0, Z 100}")),
+                             (tr("BASE 座標系"), put("BASE = {X 300, Y 0, Z 0, A 0}")), (tr("TOOL 工具"), put("TOOL = {Z 0}")))),
+             (tr("流程"), ((tr("等待"), put("WAIT 1")), (tr("FOR 幾次"), put("FOR I = 1 TO 3\n  \nENDFOR")), (tr("LOOP 一直重複"), put("LOOP\n  \nENDLOOP")),
+                         (tr("IF 判斷"), put("IF I == 2 THEN\n  \nELSE\n  \nENDIF")), (tr("副程式"), put("DEF PICK()\n  \nEND")))))
+        for i, (n, row) in enumerate(B):
+            tk.Label(g, text=n, bg=CARD, fg=DIM, font=(F, 10), anchor="w").grid(row=i, column=0, sticky="w", padx=(2, 6))
+            for j, (n, f) in enumerate(row, 1):
+                self.p.btn(g, n, lambda f=f: self.p.try_(f), MOVE if f == self.goto else KEY, 10).grid(row=i, column=j, padx=2, pady=1, sticky="ew", ipady=1)
+                g.columnconfigure(j, weight=1, uniform="b")
         g.pack(side="bottom", fill="x", pady=4)             # 視窗不夠高時，先縮的是編輯區
         self.info.pack(side="bottom", fill="x")
         t.pack(fill="both", expand=True, pady=4)
@@ -270,14 +268,14 @@ class PathBox:
             fr = tr("　[BASE/TOOL 座標]") if any(s["base"]) or s["tool"] else ""
             msg = tr("第 %d 行結束時　A1~A5: %s%s\nX %.0f  Y %.0f  Z %.0f  RX %.0f  RY %.0f%s　底板 %.0f, %.0f") % (
                 (n, "  ".join("%.1f" % v for v in s["end"]), more, x * 1000, y * 1000, z * 1000, s["end"][4], -p + 0.0, fr) + tuple(s["end_xy"]))
-        self.info.configure(text=msg, fg="#5fd38d")
+        self.info.configure(text=msg, fg=OK)
 
     # ---------- 執行 ----------
     def steps(self):
         """檢查整個程式，回傳 (起點角度, 底板位置, 動作)。"""
         self.p.idle()
         if not self.task:
-            raise RuntimeError(tr("只有路徑程式可以預演。請先在「任務」選一個路徑程式"))
+            raise RuntimeError(tr("請先在清單裡選一個任務"))
         self.save()
         q, base = self.p.start()
         return q, base, P.check(self.text(), q, base)
@@ -303,7 +301,8 @@ class PathBox:
                                                  tr("共 %d 個動作\n") % sum(s["type"] != "set" for s in steps) + tr("手臂周圍淨空，手在急停上？"))):
             return
         p.idle()
-        text, p.frames, self.running = self.text(), [], self.task.file
+        text, self.running = self.text(), self.task.file
+        p.replay.close()
         p.view.set_plan(steps, q, base)
         p.view.trail.clear()
         p.work(tr("執行任務：%s") % self.task.name, lambda: P.run(p.r, text, p.halt, lambda i, k: setattr(p, "step_now", i)), tr("任務完成"))

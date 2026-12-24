@@ -11,9 +11,8 @@ try:
 except ImportError as e:
     sys.exit(tr("缺少套件 (%s)，請執行: python -m pip install opencv-python numpy pypylon") % e.name)
 from rm501 import camera as K
+from rm501.look import AMBER, BAD, BG, CARD, DIM, F, KEY, OK, ON, SCREEN, TXT, btn, entry
 
-BG, CARD, TXT, DIM, KEY, ON, GREEN, BAD, AMBER = "#1c2127", "#272e36", "#eef2f5", "#93a1ae", "#3a4550", "#e8812a", "#2e9e5b", "#ff8f8f", "#f2b134"
-F = "Microsoft JhengHei UI"
 W, H = 760, 570
 
 
@@ -34,7 +33,7 @@ class App:
         self.head.pack(side="left", padx=10)
         b = tk.Frame(root, bg=BG)
         b.pack(padx=12, pady=4)
-        self.c = tk.Canvas(b, width=W, height=H, bg="#0d1014", highlightthickness=0)
+        self.c = tk.Canvas(b, width=W, height=H, bg=SCREEN, highlightthickness=0)
         self.c.pack(side="left")
         s = tk.Frame(b, bg=CARD, padx=12, pady=10)
         s.pack(side="left", fill="y", padx=(10, 0))
@@ -45,13 +44,13 @@ class App:
         self.auto = tk.BooleanVar(value=True)
         tk.Checkbutton(s, text=tr("停住時自動拍"), variable=self.auto, bg=CARD, fg=TXT, selectcolor=BG, activebackground=CARD, activeforeground=TXT,
                        font=(F, 11)).pack(anchor="w")
-        for n, c, col in ((tr("拍這張"), self.shoot, KEY), (tr("刪掉上一張"), self.undo, KEY), (tr("重來"), self.reset, KEY), (tr("計算"), self.solve, GREEN), (tr("存檔"), self.save, GREEN)):
+        for n, c, col in ((tr("拍這張"), self.shoot, KEY), (tr("刪掉上一張"), self.undo, KEY), (tr("重來"), self.reset, KEY), (tr("計算"), self.solve, KEY), (tr("存檔"), self.save, KEY)):
             self.btn(s, n, c, col, pack=False).pack(fill="x", pady=3, ipady=3)
         r = tk.Frame(s, bg=CARD)
         r.pack(anchor="w", pady=(8, 0))
         tk.Label(r, text=tr("紙上 100 mm 的尺量到"), bg=CARD, fg=DIM, font=(F, 9)).pack(side="left")
         self.ruler = tk.StringVar(value="100")
-        tk.Entry(r, textvariable=self.ruler, width=6, bg=BG, fg=TXT, insertbackground=TXT, relief="flat", justify="right", font=("Consolas", 11)).pack(side="left", padx=4)
+        entry(r, self.ruler, 6).pack(side="left", padx=4)
         self.res = tk.Label(s, text="", bg=CARD, fg=TXT, font=(F, 10), justify="left", anchor="nw", wraplength=230)
         self.res.pack(anchor="w", pady=8)
         self.msg = tk.Label(root, text="", bg=CARD, fg=TXT, font=(F, 14, "bold"), anchor="w", padx=12, pady=8)
@@ -64,7 +63,7 @@ class App:
         self.tick()
 
     def btn(self, p, t, c, col=KEY, pack=True):
-        b = tk.Button(p, text=t, command=c, bg=col, fg="white", activebackground=ON, relief="flat", font=(F, 11), takefocus=0)
+        b = btn(p, t, c, col)
         if pack:
             b.pack(side="left", padx=(0, 6), ipadx=8, ipady=3)
         return b
@@ -186,7 +185,7 @@ class App:
             if isinstance(self.cam, Q.FakeCamera):
                 raise ValueError(tr("這是練習，不存檔，才不會蓋掉真的結果"))
             self.cal.save(self.scale())
-            self.res.configure(text=tr("已存到 calib\\%s.json") % self.role, fg="#5fd38d")
+            self.res.configure(text=tr("已存到 calib\\%s.json") % self.role, fg=OK)
         except Exception as e:
             self.res.configure(text=str(e), fg=BAD)
 
@@ -211,7 +210,7 @@ class App:
                 t = tr("%d 個角點　距離 %.0f mm　左右斜 %.0f°　上下斜 %.0f°") % (len(s.ids), s.dist() * k, s.nx, s.ny)
                 if cal and cal.result:
                     t += tr("　誤差 %.2f 像素") % float((s.err ** 2).sum(1).mean() ** .5)
-                self.c.create_rectangle(0, 0, W, 26, fill="#0d1014", width=0)
+                self.c.create_rectangle(0, 0, W, 26, fill=SCREEN, width=0)
                 self.c.create_text(8, 13, anchor="w", text=t, fill=TXT, font=(F, 11))
         e = self.err or (self.cam.error if self.cam else None)
         left = cal.left() if cal else [(t, n) for _, t, n in Q.NEED]
@@ -220,12 +219,12 @@ class App:
         elif cal is None:
             self.msg.configure(text=tr("等待影像…"), fg=DIM)
         elif cal.result:
-            self.msg.configure(text=tr("算好了。移動板子看看，上方的「誤差」應該都在 1 像素以下"), fg="#5fd38d")
+            self.msg.configure(text=tr("算好了。移動板子看看，上方的「誤差」應該都在 1 像素以下"), fg=OK)
         elif not left and (cal.cover() >= 15).all():
-            self.msg.configure(text=tr("拍夠了，按「計算」"), fg="#5fd38d")
+            self.msg.configure(text=tr("拍夠了，按「計算」"), fg=OK)
         else:
             hint = tr("把板子轉成「%s」，斜 20 ~ 40 度") % left[0][0] if left and left[0][0] != tr("正對鏡頭") else tr("板子正對鏡頭") if left else tr("把板子移到藍色區塊")
-            self.msg.configure(text=tr("%s　｜　下一步：%s") % (self.why, hint), fg=AMBER if self.why != tr("拍好了") else "#5fd38d")
+            self.msg.configure(text=tr("%s　｜　下一步：%s") % (self.why, hint), fg=AMBER if self.why != tr("拍好了") else OK)
         self.num.configure(text=tr("%d 張") % (len(cal.views) if cal else 0))
         short = dict(left)
         self.todo.configure(text="\n".join((tr("☐ %s　還要 %d") % (t, short[t])) if t in short else tr("☑ ") + t for _, t, _ in Q.NEED)

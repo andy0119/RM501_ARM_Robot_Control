@@ -8,6 +8,7 @@ import random
 import subprocess
 import sys
 import threading
+import time
 import tkinter as tk
 from math import hypot, isfinite
 from tkinter import filedialog, messagebox
@@ -15,18 +16,17 @@ from rm501 import config as C
 from rm501 import camview, homing, links, scene
 from rm501 import path as P
 from rm501.fpga import open_session
+from rm501.look import AMBER, BAD, BG, CARD, DIM, EDGE, F, GREEN, KEY, LINE, MOVE, OK, ON, RED, TXT, Gauge, btn, entry, tip
 from rm501.kinematics import Unreachable, check_limits, fk, ik, line, nearest, reach, route
 from rm501.robot import Robot
 from rm501.track import Segment, Track
-from rm501.view3d import View, joints, plan_frames
+from rm501.replay import Replay
+from rm501.view3d import View, joints
 from rm501.task import help_text as task_help
 from rm501.task_tab import TaskTab
 from rm501.vision_tab import VisionTab
 from rm501.xy import XY
 
-BG, CARD, EDGE, TXT, DIM = "#1c2127", "#272e36", "#38424d", "#eef2f5", "#93a1ae"
-KEY, ON, GREEN, RED, AMBER = "#3a4550", "#e8812a", "#2e9e5b", "#d13438", "#e0a526"
-F = "Microsoft JhengHei UI"
 SPEEDS = (1, 3, 5, 10, 20, 30, 50, 75, 100)
 PATH_COL = {"show_plan": "#4aa8ff", "show_trail": "#ffc23c"}
 
@@ -48,9 +48,9 @@ class NoArm:
 class Pendant:
     def __init__(self, root, robot, sim):
         self.root, self.r, self.sim, self.xy = root, robot, sim, robot.xy
-        self.busy = self.jogging = False
+        self.busy = self.jogging = self.moves = False
         self.result = self.step_now = self.memo = self.next = None
-        self.note = self.homing_done = ""
+        self.note = self.homing_done = self.last = ""
         self.scale = 1.0                            # 任務自己要放慢多少
         self.halt, self.homed = threading.Event(), False
         self.midway = False         # 自動校正停在半路：角度還是可信的，可以從這裡接著校正
@@ -59,12 +59,12 @@ class Pendant:
         root.configure(bg=BG)
         self.msg, self.msg_color = tk.StringVar(value=tr("就緒")), DIM
         self.top(root)
+        self.bar = tk.Label(root, textvariable=self.msg, bg=CARD, fg=TXT, font=(F, 11), anchor="w", padx=12, pady=5)
+        self.bar.pack(side="bottom", fill="x", padx=10, pady=8)     # 先放，視窗太矮時才不會被切掉
         mid = tk.Frame(root, bg=BG)
         mid.pack(fill="both", expand=True, padx=10)
         self.jog_card(mid)
         self.program_card(mid)
-        self.bar = tk.Label(root, textvariable=self.msg, bg=CARD, fg=TXT, font=(F, 11), anchor="w", padx=12, pady=5)
-        self.bar.pack(fill="x", padx=10, pady=8)
         ready = self.msg.get()
         self.show_tab(tr("任務"))
         self.msg.set(self.msg.get() or ready)       # 換頁會清掉訊息，要放回來
@@ -77,42 +77,42 @@ class Pendant:
         self.tick()
 
     # ---------- 外觀 ----------
-    def btn(self, p, text, cmd, color=KEY, size=11, **k):
-        return tk.Button(p, text=text, command=cmd, bg=color, fg="white", activebackground=ON, activeforeground="white",
-                         relief="flat", bd=0, font=(F, size), takefocus=0, **k)
+    btn, entry = staticmethod(btn), staticmethod(entry)
 
     def card(self, p, title):
         c = tk.Frame(p, bg=CARD, highlightbackground=EDGE, highlightthickness=1, padx=10, pady=8)
         tk.Label(c, text=title, bg=CARD, fg=DIM, font=(F, 10)).pack(anchor="w")
         return c
 
-    def entry(self, p, var, w=7):
-        return tk.Entry(p, textvariable=var, width=w, bg=BG, fg=TXT, insertbackground=TXT, relief="flat", justify="right", font=("Consolas", 12))
-
     def top(self, root):
         t = tk.Frame(root, bg=BG)
         t.pack(fill="x", padx=10, pady=8)
-        self.btn(t, tr("急停 EMS"), self.kill, RED, 17, width=10).pack(side="right", padx=(10, 0), ipady=5)
+        e = tk.Frame(t, bg=AMBER, padx=5, pady=5)          # 急停：紅色按鈕、黃色底 (ISO 13850)，別的地方不用這個組合
+        e.pack(side="right", padx=(10, 0))
+        self.btn(e, tr("■ 急停  Esc"), self.kill, RED, 16, width=11).pack(ipady=3)
         self.lamp = {}
 
-        def lamp(n, cmd=None, width=0):
-            """狀態格。有 cmd 的可以按。"""
-            b = tk.Frame(t, bg=KEY if cmd else CARD, padx=11, pady=9, cursor="hand2" if cmd else "")
+        def lamp(n, cmd=None, width=0, say=""):
+            """狀態格。有 cmd 的可以按，才有外框。say = 滑鼠停在上面的說明。"""
+            b = tk.Frame(t, bg=KEY if cmd else BG, padx=11, pady=9, cursor="hand2" if cmd else "", highlightthickness=1, highlightbackground=LINE if cmd else BG)
             b.pack(side="left", padx=(0, 6))
             a = tk.Label(b, text=n, bg=b["bg"], fg=DIM, font=(F, 10))
             a.pack(side="left")
             v = tk.Label(b, text="", bg=b["bg"], fg=TXT, font=(F, 12, "bold"), width=width)
             v.pack(side="left", padx=(8, 0))
-            for w in (b, a, v) if cmd else ():
-                w.bind("<Button-1>", lambda e: cmd())
+            for w in (b, a, v):
+                if cmd:
+                    w.bind("<Button-1>", lambda e: cmd())
+                if say:
+                    tip(w, say)
             self.lamp[n] = v
             return b
         lamp(tr("模式"))
-        lamp(tr("馬達"), self.toggle_motor, 4)
-        lamp(tr("原點"), self.zero)
-        lamp(tr("狀態"), width=8)
-        self.speedb = lamp(tr("速度"), self.toggle_speed, 6)
-        self.btn(t, tr("連線"), self.connect, AMBER, 12, width=7).pack(side="left", padx=2, ipady=5)
+        lamp(tr("狀態"), width=9)
+        lamp(tr("馬達"), self.toggle_motor, 6, tr("開關馬達電源。關掉後手臂沒有力，可能會垂下來"))
+        lamp(tr("原點"), self.zero, 0, tr("手臂擺在原點姿勢時按一下，程式才知道角度。也可以改按「自動校正」"))
+        self.speedb = lamp(tr("速度"), self.toggle_speed, 6, tr("所有動作都照這個比例變慢，移動中也可以改"))
+        self.btn(t, tr("連線"), self.connect, KEY, 12, width=7).pack(side="left", padx=2, ipady=5)
         other = "en" if lang.LANG == "zh" else "zh"                 # 按鈕顯示要換成的語言
         self.btn(t, lang.NAMES[other], lambda: self.switch_lang(other), KEY, 12, width=7).pack(side="left", padx=2, ipady=5)
         # 按「速度」才出現的選單，蓋在畫面上面
@@ -144,28 +144,29 @@ class Pendant:
     def jog_card(self, p):
         c = self.card(p, tr("手動操作　按住 − / + 移動，放開就停"))
         c.pack(side="left", fill="y", padx=(0, 10))
+        tall = 3 if self.root.winfo_screenheight() >= 900 else 0        # 螢幕夠高，按鈕就做大一點，比較好按
         m = tk.Frame(c, bg=CARD)
         m.pack(anchor="w", pady=4)
         tk.Label(m, text=tr("微動量"), bg=CARD, fg=DIM, font=(F, 10)).pack(side="left", padx=(0, 6))
         self.inc, self.incb = None, {}
         for n in (None, 0.1, 1, 5, 10):
-            b = self.btn(m, tr("連續") if n is None else "%g" % n, lambda n=n: self.set_inc(n), width=5, pady=1)
+            b = self.btn(m, tr("連續") if n is None else "%g" % n, lambda n=n: self.set_inc(n), width=5, pady=1 + tall)
             b.pack(side="left", padx=2)
             self.incb[n] = b
         self.set_inc(None)
         g = tk.Frame(c, bg=CARD)
         g.pack()
-        self.val, self.goal, self.sen = {}, {}, []
+        self.val, self.goal, self.gauge, self.sen = {}, {}, {}, []
         self.box = {}
         row = 0
 
         def head(text, cmds):
             nonlocal row
             h = tk.Frame(g, bg=CARD)
-            h.grid(row=row, column=0, columnspan=6, sticky="ew", pady=(5, 1))
-            tk.Label(h, text=text, bg=CARD, fg=ON, font=(F, 11, "bold")).pack(side="left")
+            h.grid(row=row, column=0, columnspan=7, sticky="ew", pady=(5 + 2 * tall, 1))
+            tk.Label(h, text=text, bg=CARD, fg=TXT, font=(F, 11, "bold")).pack(side="left")
             for t, f in reversed(cmds):
-                self.btn(h, t, f, size=9, pady=1).pack(side="right", padx=2, ipadx=4)
+                self.btn(h, t, f, MOVE, 10, pady=1).pack(side="right", padx=2, ipadx=4)
             row += 1
 
         def line(key, name, start, go=None):
@@ -173,7 +174,7 @@ class Pendant:
             nonlocal row
             tk.Label(g, text=name, bg=CARD, fg=TXT, font=(F, 12, "bold"), width=4, anchor="w").grid(row=row, column=0)
             for j, (t, d) in enumerate(((tr("−"), -1), ("+", 1))) if start else ():
-                b = self.btn(g, t, None, KEY, 11, width=5, pady=0)
+                b = self.btn(g, t, None, KEY, 11 + tall, width=5, pady=0)
                 b.grid(row=row, column=1 + 2 * j, padx=2, pady=1)
                 b.bind("<ButtonPress-1>", lambda e, d=d: self.try_(lambda: start(d)))
             v = tk.Label(g, text="0.00", bg=BG, fg=TXT, font=("Consolas", 12), width=9, anchor="e")
@@ -181,6 +182,9 @@ class Pendant:
             self.val[key] = v
             s = tk.Label(g, text="", bg=CARD, fg=AMBER, font=(F, 9), width=4)
             s.grid(row=row, column=5)
+            if start or go:
+                self.gauge[key] = Gauge(g)
+                self.gauge[key].grid(row=row, column=6, padx=(4, 0))
             if go:
                 self.goal[key] = tk.StringVar()
                 e = self.box[key] = self.entry(g, self.goal[key])
@@ -192,20 +196,16 @@ class Pendant:
         head(tr("關節 A1~A5 (度)"), ((tr("移到目標"), self.go_joints),))
         for i in range(5):
             self.sen.append(line("A%d" % (i + 1), "A%d" % (i + 1), lambda d, i=i: self.jog_joint(i, d), self.go_joints))
-            tk.Label(g, text="%d ~ %d" % (C.QMIN[i], C.QMAX[i]), bg=CARD, fg=DIM, font=(F, 9), width=10, anchor="e").grid(row=row - 1, column=6)
         head(tr("XYZ 座標 (mm、度)"), ((tr("移到目標"), self.go_xyz),))
         for k in "XYZ":
             line(k, k, lambda d, k=k: self.jog_tip(k, d), self.go_xyz)
         line("RX", "RX", lambda d: self.jog_joint(4, d), self.go_xyz)
         line("RY", "RY", lambda d: self.jog_tip("RY", d), self.go_xyz)
         line("RZ", "RZ", None)
-        for k, t in (("RX", tr("夾爪自轉")), ("RY", tr("90 = 朝下")), ("RZ", tr("由 X Y 決定"))):
-            tk.Label(g, text=t, bg=CARD, fg=DIM, font=(F, 9), width=10, anchor="e").grid(row=row - 3 + ("RX", "RY", "RZ").index(k), column=6)
-        self.can = []                               # X Y Z 旁邊顯示目前能填的範圍
-        for j in range(3):
-            self.can.append(tk.Label(g, text="", bg=CARD, fg=DIM, font=(F, 9), width=10, anchor="e"))
-            self.can[j].grid(row=row - 6 + j, column=6)
-        self.can_at = None
+        tk.Label(g, text=tr("由 X Y 決定"), bg=CARD, fg=DIM, font=(F, 10), anchor="e").grid(row=row - 1, column=6, sticky="e")
+        for k, t in (("RX", tr("夾爪自轉")), ("RY", tr("90 = 朝下"))):
+            self.gauge[k].set(note=t)
+        self.can, self.can_at = [None] * 3, None    # X Y Z 目前能填的範圍
         for k in ("X", "Y", "Z", "RY"):             # 邊打字邊更新範圍
             self.goal[k].trace_add("write", lambda *_: setattr(self, "can_at", None))
         self.mode = tk.StringVar(value=tr("切到底板"))
@@ -213,16 +213,21 @@ class Pendant:
         for i in (0, 1):
             line("B%d" % i, "XY"[i], lambda d, i=i: self.jog_base(i, d), self.go_xy)
         if self.split:
-            tk.Button(g, textvariable=self.mode, command=self.switch, bg=AMBER, fg="black", relief="flat", font=(F, 10)).grid(
-                row=row, column=0, columnspan=6, sticky="ew", pady=4)
+            self.btn(g, "", self.switch, size=10, textvariable=self.mode).grid(row=row, column=0, columnspan=7, sticky="ew", pady=4)
             row += 1
         h = tk.Frame(g, bg=CARD)
-        h.grid(row=row, column=0, columnspan=6, sticky="ew", pady=(6, 0))
-        tk.Label(h, text=tr("夾爪"), bg=CARD, fg=ON, font=(F, 11, "bold")).pack(side="left", padx=(0, 8))
+        h.grid(row=row, column=0, columnspan=7, sticky="ew", pady=(6 + 2 * tall, 0))
+        tk.Label(h, text=tr("夾爪"), bg=CARD, fg=TXT, font=(F, 11, "bold")).pack(side="left", padx=(0, 8))
         self.gripb = {}
         for t, a in ((tr("TRUE 夾緊"), True), (tr("FALSE 打開"), False)):
-            self.gripb[a] = self.btn(h, t, lambda a=a: self.try_(lambda: self.r.gripper(a, wait=False)), width=13, pady=3)
+            self.gripb[a] = self.btn(h, t, lambda a=a: self.try_(lambda: self.r.gripper(a, wait=False)), width=15, pady=3 + tall)
             self.gripb[a].pack(side="left", padx=2)
+        self.hist = tk.Text(c, highlightthickness=0, width=20, height=4, bg=BG, fg=DIM, relief="flat", font=(F, 10), wrap="word", state="disabled", padx=8, pady=4, spacing1=2)
+        for n in (AMBER, BAD):
+            self.hist.tag_configure(n, foreground=n)
+        if tall:                                    # 螢幕不夠高就不放，訊息還是會出現在最下面那一行
+            tk.Label(c, text=tr("訊息紀錄"), bg=CARD, fg=TXT, font=(F, 11, "bold")).pack(anchor="w", pady=(12, 2))
+            self.hist.pack(fill="both", expand=True, pady=(0, 4))
 
     def program_card(self, p):
         o = self.card(p, "")
@@ -233,14 +238,17 @@ class Pendant:
         h.pack(fill="x", pady=(0, 4))
         self.tab = {}
         for n in (tr("任務"), tr("3D 軌跡"), tr("鏡頭")):
-            self.tab[n] = [self.btn(h, n, lambda n=n: self.show_tab(n), width=7, pady=2), tk.Frame(o, bg=CARD)]
+            self.tab[n] = [self.btn(h, n, lambda n=n: self.show_tab(n), size=13, width=9, pady=3), tk.Frame(o, bg=CARD)]
             self.tab[n][0].pack(side="left", padx=2)
         r = self.runbar = tk.Frame(o, bg=CARD)
         r.pack(side="bottom", fill="x", pady=(4, 0))
-        self.btn(r, tr("▶ 執行"), self.run_path, GREEN, 14).pack(side="left", fill="x", expand=True, padx=2, ipady=3)
-        self.btn(r, tr("⌂ 回原點"), self.home, KEY, 14).pack(side="left", padx=2, ipady=3, ipadx=6)
-        self.btn(r, tr("自動校正"), self.auto_home, KEY, 14).pack(side="left", padx=2, ipady=3, ipadx=6)
-        self.btn(r, tr("■ 中止"), self.halt_path, AMBER, 14).pack(side="left", fill="x", expand=True, padx=2, ipady=3)
+        self.runb = self.btn(r, tr("▶ 執行"), self.run_path, GREEN, 15)
+        self.runb.pack(side="left", fill="x", expand=True, padx=2, ipady=4)
+        tip(self.btn(r, tr("預演"), self.rehearse, KEY, 14), tr("在 3D 圖上先做一遍，看會怎麼走、要多久。手臂不會動，馬達不用開")).pack(side="left", padx=2, ipady=4, ipadx=10)
+        self.btn(r, tr("⌂ 回原點"), self.home, MOVE, 14).pack(side="left", padx=2, ipady=4, ipadx=6)
+        self.btn(r, tr("自動校正"), self.auto_home, MOVE, 14).pack(side="left", padx=2, ipady=4, ipadx=6)
+        self.stopb = self.btn(r, tr("■ 中止"), self.halt_path, KEY, 15)      # 有東西在動才變黃
+        self.stopb.pack(side="left", fill="x", expand=True, padx=2, ipady=4)
         self.btn(h, tr("說明"), self.help, KEY, 10, pady=3).pack(side="right", padx=2, ipadx=6)
         self.view_tab(self.tab[tr("3D 軌跡")][1])
         self.vision = VisionTab(self, self.tab[tr("鏡頭")][1])
@@ -249,11 +257,10 @@ class Pendant:
     def view_tab(self, c):
         h = tk.Frame(c, bg=CARD)
         h.pack(fill="x", pady=2)
-        self.btn(h, tr("預演路徑"), self.preview_path, GREEN, 10, pady=2).pack(side="left", padx=2)
         self.lines = self.btn(h, "", self.toggle_lines, size=10, pady=2)
         self.lines.pack(side="left", padx=2, ipadx=4)
         self.btn(h, tr("清除軌跡"), self.clear_trail, size=10, pady=2).pack(side="left", padx=2)
-        self.camb = self.btn(h, tr("鏡頭"), self.toggle_cams, AMBER, 10, pady=2)
+        self.camb = self.btn(h, tr("鏡頭"), self.toggle_cams, KEY, 10, pady=2)
         self.camb.pack(side="right", padx=1, ipadx=4)
         for n, k in ((tr("四視圖"), "four"), (tr("線框"), "wire")):
             self.btn(h, n, lambda k=k: self.view.toggle(k), size=10, pady=2).pack(side="right", padx=1, ipadx=4)
@@ -275,8 +282,8 @@ class Pendant:
             e.bind("<Return>", lambda _: self.set_part())
         self.btn(self.partf, tr("刪除"), self.delete_part, KEY, 10, pady=2).pack(side="left", padx=6)
         self.dragf = tk.Frame(h, bg=CARD)
-        self.btn(self.dragf, tr("移到這裡"), lambda: self.go_drag(False), GREEN, 10, pady=2).pack(side="left", padx=2)
-        self.btn(self.dragf, tr("走直線過去"), lambda: self.go_drag(True), GREEN, 10, pady=2).pack(side="left", padx=2)
+        self.btn(self.dragf, tr("移到這裡"), lambda: self.go_drag(False), MOVE, 10, pady=2).pack(side="left", padx=2)
+        self.btn(self.dragf, tr("走直線過去"), lambda: self.go_drag(True), MOVE, 10, pady=2).pack(side="left", padx=2)
         b = tk.Frame(c, bg=CARD)
         b.pack(fill="both", expand=True)
         self.view = View(b, width=520, height=400)
@@ -293,15 +300,15 @@ class Pendant:
             self.panes[role] = (head, p, note)
         self.realb = self.btn(self.camf, tr("換成真相機畫面"), self.real_cams, KEY, 10, pady=2)
         self.realb.pack(fill="x")
-        h = tk.Frame(c, bg=CARD)
+        h = self.legend = tk.Frame(c, bg=CARD)
         h.pack(fill="x", pady=(2, 0))
+        self.replay = Replay(self, c)
         self.pathb = {}
         for k, n in (("show_plan", tr("預定路徑")), ("show_trail", tr("實際路徑"))):     # 點一下開關，暗掉 = 不顯示
             self.pathb[k] = self.btn(h, tr("● ") + n, lambda k=k: self.show_lines(not getattr(View, k), k), size=10, pady=1)
             self.pathb[k].pack(side="left", padx=2)
         self.show_lines()
         tk.Label(h, text=tr("拖空白處旋轉、滾輪縮放　｜　外形為示意，不能判斷碰撞"), bg=CARD, fg=DIM, font=(F, 9)).pack(side="left", padx=6)
-        self.frames = []
         self.view.on_drag = self.dragged
         bad = scene.load()
         if bad:
@@ -379,7 +386,7 @@ class Pendant:
                 t, col = "X %.0f  Y %.0f  Z %.0f" % tuple(a * 1000 for a in v.target), TXT
             except Unreachable as e:
                 v.ghostq, v.reach = None, False
-                t, col = tr("到不了：%s") % e, "#ff8f8f"
+                t, col = tr("到不了：%s") % e, BAD
             self.tool.configure(text=t, fg=col)
             if v.reach:
                 self.dragf.pack(side="left")
@@ -481,7 +488,7 @@ class Pendant:
             self.cams = out
             self.realb.configure(text=tr("換回模擬畫面") if out else tr("換成真相機畫面"), state="normal")
             if err:
-                self.say(err, "#ff8f8f")
+                self.say(err, BAD)
         threading.Thread(target=go, daemon=True).start()
         poll()
 
@@ -514,37 +521,38 @@ class Pendant:
         except Exception:
             return [0, 0]
 
-    def preview_path(self):
-        """只在畫面上演一次，手臂不動。"""
-        def do():
-            q, base, steps = self.tasks.path.steps()
-            self.view.set_plan(steps, q, base)
-            self.frames = plan_frames(steps, q, base)
-            self.show_tab(tr("3D 軌跡"))
-        self.idle_try(do)
-
-    def idle_try(self, fn):
-        self.try_(lambda: (self.idle(), fn()))
+    def rehearse(self):
+        """「預演」：只在畫面上做一遍，手臂不動。"""
+        self.try_(self.tasks.rehearse)
 
     # ---------- 共用 ----------
     def say(self, t, color=TXT):
-        self.msg.set(t)
+        """最下面那一行的訊息，也寫進訊息紀錄。"""
+        self.msg.set(({AMBER: "! ", BAD: "▲ "}.get(color, "") if t else "") + t)
         self.bar.configure(fg=color)
+        if t and t != self.last:
+            h = self.hist
+            h.configure(state="normal")
+            h.insert("end", time.strftime("%H:%M:%S  ") + self.msg.get() + "\n", color)
+            h.delete("1.0", "end-300l")
+            h.configure(state="disabled")
+            h.see("end")
+        self.last = t or self.last
 
     def try_(self, fn):
         try:
             self.say("")
             return fn()
         except Exception as e:
-            self.say(str(e), "#ff8f8f")
+            self.say(str(e), BAD)
 
-    def work(self, text, fn, done):
-        """長動作放到背景，視窗才不會卡住。"""
+    def work(self, text, fn, done, moves=True):
+        """長動作放到背景，視窗才不會卡住。moves=False：只是計算或拍照，手臂不會動。"""
         if self.busy:
             self.say(tr("還在移動中"), AMBER)
             return
         self.halt.clear()
-        self.busy, self.result = True, None
+        self.busy, self.moves, self.result = True, moves, None
         self.say(text)
 
         def go():
@@ -552,7 +560,7 @@ class Pendant:
                 fn()
                 m = (done() if callable(done) else done, TXT)
             except Exception as e:
-                m = (str(e), "#ff8f8f")
+                m = (str(e), BAD)
             self.step_now, self.result, self.busy = None, m, False
         threading.Thread(target=go, daemon=True).start()
 
@@ -703,7 +711,7 @@ class Pendant:
         return None
 
     def show_reach(self, tip):
-        """X Y Z 旁邊的範圍。已經打進去的數字會算在內，到不了的格子變紅字。"""
+        """X Y Z 旁邊的範圍。已經打進去的數字會算在內，到不了的格子變紅色。"""
         t, v = [a / 1000 for a in tip], {}
         for k in ("X", "Y", "Z", "RY"):
             try:
@@ -717,9 +725,9 @@ class Pendant:
                 t[i] = v[k] / 1000
         for i, k in enumerate("XYZ"):
             a = reach(*t, i, -v["RY"] if "RY" in v else None)
-            self.can[i].configure(text="%d ~ %d" % tuple(a) if a else tr("到不了"), fg=DIM if a else "#ff8f8f")
+            self.can[i] = a
             bad = k in v and (a is None or not a[0] - 10 < v[k] < a[1] + 10)
-            self.box[k].configure(fg="#ff8f8f" if bad else TXT)
+            self.box[k].configure(fg=BAD if bad else TXT, highlightbackground=BAD if bad else LINE)
 
     def go_xyz(self, only=None):
         def do():
@@ -863,7 +871,7 @@ class Pendant:
                 off()
             except Exception as e:
                 bad = e
-        self.say(tr("斷電指令沒有送到！馬上按實體急停或關掉馬達電源 (%s)") % bad if bad else tr("已停止並斷電。手臂可能下墜"), "#ff8f8f")
+        self.say(tr("斷電指令沒有送到！馬上按實體急停或關掉馬達電源 (%s)") % bad if bad else tr("已停止並斷電。手臂可能下墜"), BAD)
 
     # ---------- 連線 ----------
     def connect(self):
@@ -1018,7 +1026,7 @@ class Pendant:
         h = tk.Frame(w, bg=BG)
         h.pack(fill="x", padx=14, pady=(10, 0))
         self.btn(h, tr("開啟完整說明書"), self.manual, KEY, 11, pady=2).pack(side="left")
-        t = tk.Text(w, width=78, height=34, bg=BG, fg=TXT, relief="flat", font=("Consolas", 12), padx=14, pady=10, wrap="word")
+        t = tk.Text(w, highlightthickness=0, width=78, height=34, bg=BG, fg=TXT, relief="flat", font=("Consolas", 12), padx=14, pady=10, wrap="word")
         b = tk.Scrollbar(w, command=t.yview)
         t.configure(yscrollcommand=b.set)
         b.pack(side="right", fill="y")
@@ -1053,7 +1061,7 @@ class Pendant:
         try:
             self.refresh()
         except Exception as e:                      # 一次出錯不能讓畫面從此不更新
-            self.say(tr("畫面更新出錯: %s") % e, "#ff8f8f")
+            self.say(tr("畫面更新出錯: %s") % e, BAD)
         finally:
             self.root.after(100, self.tick)
 
@@ -1065,41 +1073,49 @@ class Pendant:
         for i in range(5):
             self.val["A%d" % (i + 1)].configure(text="%.2f" % r.fb[i] if arm else "--")
             self.sen[i].configure(text=tr("感測") if r.sensor[i] else "")
+            self.gauge["A%d" % (i + 1)].set(C.QMIN[i], C.QMAX[i], r.fb[i] if arm else None, rest=C.HOME_POSE[i])
         for k, v in zip(("X", "Y", "Z", "RX", "RY", "RZ"), tip + [r.fb[4], -fk(r.fb)[3] + 0.0, r.fb[0]]):
             self.val[k].configure(text="%.1f" % v if arm else "--")
         if arm and not self.busy and not self.jogging and (self.can_at is None or max(abs(a - b) for a, b in zip(tip, self.can_at)) > 2):
             self.can_at = tip                       # 停下來才重新算
             self.show_reach(tip)
+        for k, a, v in zip("XYZ", self.can, tip):
+            self.gauge[k].set(*a, v) if arm and a else self.gauge[k].set(note=tr("到不了") if arm else "--")
         pos = None
         if self.xy:
             try:
                 pos = self.xy.pos()
             except Exception as e:
-                self.say(tr("底板通訊中斷: %s") % e, "#ff8f8f")
+                self.say(tr("底板通訊中斷: %s") % e, BAD)
         for i in (0, 1):
             self.val["B%d" % i].configure(text="%.0f" % pos[i] if pos else "--")
+            self.gauge["B%d" % i].set(-C.XY_LIMIT[i], C.XY_LIMIT[i], pos[i], rest=0) if pos and self.xy.homed else self.gauge["B%d" % i].set(note=tr("未歸零") if self.xy else "--")
         base = pos or self.memo or [0, 0]
         if arm:
             self.view.record(r.fb, base)
-        if self.frames and (self.busy or self.jogging):
-            self.frames = []                        # 真的在動就結束預演
+        moving = self.jogging or self.busy and self.moves
+        if moving:
+            self.replay.close()                     # 真的在動就結束預演
         if self.view.winfo_ismapped():
-            if self.frames:
-                k, q, b = self.frames.pop(0)
-                self.view.show(q, b, True)
-                shown = (q, b, None)
+            f = self.replay.tick()
+            if f:
+                shown = f[1], f[2], f[3]
+                self.view.show(*f[1:3], True, f[3], self.replay.film.blocks(f))
             else:
-                self.view.show(r.fb, base, grip=getattr(r, "grip", None) if arm else None)
-                shown = (r.fb, base, getattr(r, "grip", None) if arm else None)
+                shown = r.fb, base, r.grip if arm else None
+                self.view.show(r.fb, base, grip=shown[2], blocks=self.vision.blocks(base))
             if self.view.cams:
                 self.update_cams(*shown)
         mode = tr("底板") if not arm else tr("手臂") if self.split else tr("手臂＋底板")
-        state = (tr("故障"), RED) if r.fault else (tr("執行路徑"), ON) if self.step_now is not None else (
-            (tr("移動中"), ON) if self.busy or self.jogging else (tr("待機"), TXT))
-        self.lamp[tr("模式")].configure(text=mode)
-        self.lamp[tr("馬達")].configure(text="ON" if r.enabled else "OFF", fg="#5fd38d" if r.enabled else "#ff8f8f")
-        self.lamp[tr("狀態")].configure(text=state[0], fg="#ff8f8f" if r.fault else state[1])
-        self.lamp[tr("原點")].configure(text="--" if not arm else tr("已設定") if self.homed else tr("未設定"), fg=TXT if self.homed or not arm else AMBER)
+        state = (tr("▲ 故障"), BAD) if r.fault else (tr("▶ 執行路徑"), OK) if self.step_now is not None else (
+            (tr("▶ 移動中"), OK) if moving else (tr("… 處理中"), TXT) if self.busy else (tr("■ 待機"), TXT))
+        self.lamp[tr("模式")].configure(text=(tr("模擬") if self.sim else tr("真機")) + "　" + mode, fg=TXT if self.sim else AMBER)
+        self.lamp[tr("馬達")].configure(text=tr("● 開") if r.enabled else tr("○ 關"), fg=OK if r.enabled else DIM)
+        self.lamp[tr("狀態")].configure(text=state[0], fg=state[1])
+        self.lamp[tr("原點")].configure(text="--" if not arm else tr("已設定") if self.homed else tr("! 未設定"), fg=TXT if self.homed or not arm else AMBER)
+        on = self.busy or self.jogging
+        self.runb.configure(bg=KEY if on else GREEN)
+        self.stopb.configure(bg=AMBER if on else KEY, fg="black" if on else "white")
         if r.fault and not r.jam:
             self.midway = False                     # 跟不上、編碼器斷訊：角度不能相信了
         if self.busy and self.note:
@@ -1114,7 +1130,7 @@ class Pendant:
                 f, self.next = self.next, None
                 self.root.after(10, f)
         elif r.fault and not self.busy:
-            self.say(r.fault, "#ff8f8f")
+            self.say(r.fault, BAD)
         self.vision.tick()
         self.tasks.tick()
 
@@ -1159,7 +1175,7 @@ class Links:
         w.bind("<Escape>", lambda e: pendant.kill())            # Esc 在哪個視窗都是停止
         t = tk.Frame(w, bg=BG)
         t.pack(fill="x")
-        pendant.btn(t, tr("重新掃描"), self.scan, GREEN, 12).pack(side="left", ipadx=10, ipady=3)
+        pendant.btn(t, tr("重新掃描"), self.scan, KEY, 12).pack(side="left", ipadx=10, ipady=3)
         tk.Label(t, text=tr("cRIO 的 IP"), bg=BG, fg=DIM, font=(F, 10)).pack(side="left", padx=(18, 6))
         self.ip = tk.StringVar(value=C.IP)
         pendant.entry(t, self.ip, 16).pack(side="left", ipady=3)
@@ -1194,7 +1210,7 @@ class Links:
 
     def put(self, k, ok, text):
         lamp, label = self.rows[k][:2]
-        lamp.configure(fg=DIM if ok is None else "#5fd38d" if ok else "#ff6b6b")
+        lamp.configure(fg=DIM if ok is None else OK if ok else BAD)
         label.configure(text=text, fg=TXT if ok else DIM)
 
     def job(self, fn, done):
@@ -1259,7 +1275,7 @@ class Links:
 
         def done(r, e):
             ok, t = r or (False, str(e))
-            self.msg.configure(text=tr("安裝完成") if ok else tr("安裝失敗: ") + t, fg=TXT if ok else "#ff8f8f")
+            self.msg.configure(text=tr("安裝完成") if ok else tr("安裝失敗: ") + t, fg=TXT if ok else BAD)
             self.scan()
         self.job(lambda: links.install(*names), done)
 
@@ -1270,7 +1286,7 @@ class Links:
     def ready(self):
         """換手臂之前，目前這個一定要停好。"""
         if self.p.busy or self.p.r.enabled:
-            self.msg.configure(text=tr("請先停止移動，並按上方的「馬達」關閉"), fg="#ff8f8f")
+            self.msg.configure(text=tr("請先停止移動，並按上方的「馬達」關閉"), fg=BAD)
             return False
         return True
 
@@ -1293,7 +1309,7 @@ class Links:
         def done(robot, e):
             if e:
                 self.act("crio", tr("連接真機"), self.go_real)
-                self.msg.configure(text=tr("連線失敗: %s\n仍然是模擬模式") % e, fg="#ff8f8f")
+                self.msg.configure(text=tr("連線失敗: %s\n仍然是模擬模式") % e, fg=BAD)
             elif not self.ready():                      # 等待時又開始動模擬手臂
                 robot.close()
                 self.act("crio", tr("連接真機"), self.go_real)
@@ -1329,6 +1345,8 @@ def main():
         robot = Robot(session=SimSession())
     else:
         robot = Robot(simulate=True)
+    w, h = root.winfo_screenwidth(), root.winfo_screenheight() - 80      # 80 是工作列和標題列
+    root.geometry("%dx%d+%d+0" % (min(1500, w), min(960, h), max(0, (w - 1500) // 2)))       # 大小固定，換分頁時視窗才不會跳
     Pendant(root, robot, True)
     root.mainloop()
 

@@ -246,6 +246,13 @@ class Robot:
                 self.stop()
                 raise RobotError(tr("第 %d 軸沒有到位：目標 %.1f，實際 %.1f") % (i + 1, tgt[i], fb[i]))
 
+    def pause(self, sec, poll=lambda: None):
+        """停在原地等 sec 秒。"""
+        end = time.monotonic() + sec
+        while time.monotonic() < end:
+            poll()
+            time.sleep(.02)
+
     def command(self):
         """目前的命令角度 (停用時為實際角度)。"""
         with self._lock:

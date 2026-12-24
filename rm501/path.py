@@ -46,7 +46,6 @@ from .lang import tr
 import ast
 import json
 import re
-import time
 import unicodedata
 from math import cos, isfinite, radians, sin
 from . import config as C
@@ -679,8 +678,5 @@ def run(robot, text, stop, on_line=lambda line, n: None):
             elif s["type"] == "grip":
                 robot.gripper(s["close"])
             else:
-                end = time.monotonic() + s["sec"]
-                while time.monotonic() < end:
-                    alive()
-                    time.sleep(0.02)
+                robot.pause(s["sec"], alive)
     alive()

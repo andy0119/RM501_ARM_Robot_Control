@@ -104,6 +104,16 @@ class Mesh:
         m = max(1, round(L / .045))
         self.slab(o, a, b, n, w, [(L * i / m, -h / 2, h / 2) for i in range(m + 1)], col)
 
+    def block(self, p, col):
+        """8 個角 (下面 4 個、上面 4 個) 圍成的方塊。"""
+        mid = [sum(v[k] for v in p) / 8 for k in range(3)]
+        for f in ((0, 1, 2, 3), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)):
+            P = [p[i] for i in f]
+            n = [sum(v[k] for v in P) / 4 - mid[k] for k in range(3)]
+            L = hypot(*n) or 1.0
+            self.quads.append((P, tuple(v / L for v in n), col, 0.0))
+            self.lines.append(P + P[:1])
+
     def disc(self, o, a, b, n, r, w, col, caps=None, bias=0.0, k=5):
         """以 o 為中心、軸向 n 的圓柱。"""
         self.slab(o, a, b, n, w, [(-r * cos(pi * i / (2 * k)), -r * sin(pi * i / (2 * k)), r * sin(pi * i / (2 * k))) for i in range(2 * k + 1)], col, caps, bias)
@@ -174,7 +184,7 @@ class View(tk.Canvas):
         self.four = self.wire = self.cams = False
         self.last, self.vel, self.prev = (list(C.HOME_POSE), [0, 0], False), [0.0] * 11, None
         self.part = self.target = self.ghostq = self.axis = None    # 選取的模型、拖手臂的目標、正在拖的軸
-        self.reach = True
+        self.reach, self.blocks = True, ()
         self.on_drag = lambda done: None                            # 拖動時通知面板，done = 放開滑鼠
         self.bind("<ButtonPress-1>", self._press)
         self.bind("<B1-Motion>", self._drag)
@@ -277,8 +287,9 @@ class View(tk.Canvas):
             self.vel = [v + ((a - b) / dt - v) * k for v, a, b in zip(self.vel, now, self.prev[1])]
         self.prev = (t, now)
 
-    def show(self, q, xy, ghost=False, grip=None):
-        self.last, self.grip = (list(q), list(xy), ghost), grip
+    def show(self, q, xy, ghost=False, grip=None, blocks=()):
+        """ghost = 預演，畫成藍色的。blocks = 桌上的東西 [(8 個角, 顏色)]。"""
+        self.last, self.grip, self.blocks = (list(q), list(xy), ghost), grip, blocks
         self.draw()
 
     # ---------- 繪圖 ----------
@@ -307,7 +318,7 @@ class View(tk.Canvas):
             self.line([(i / 10, -.4, 0), (i / 10, .4, 0)], "#222a32")
         for i in range(-4, 5):
             self.line([(-.4, i / 10, 0), (.6, i / 10, 0)], "#222a32")
-        if not (ghost or self.wire):
+        if not self.wire:
             d, f = self.dir, self.far
             eye = [m - v / f for m, v in zip(self.mid, d)] if f else None
             out = []
@@ -367,8 +378,10 @@ class View(tk.Canvas):
         rows = [("X", x * 1000, v[0]), ("Y", y * 1000, v[1]), ("Z", z * 1000, v[2]), ("RX", q[4], v[3]), ("RY", -p, v[4]), ("RZ", q[0], v[5])]
         t = tr("XYZ       位置     速度\n") + "\n".join("%-3s%9.1f%9.1f" % (a, z0(b), z0(c)) for a, b, c in rows)
         t += tr("\n\n關節      角度     速度\n") + "\n".join("A%d %9.2f%9.1f" % (i + 1, z0(q[i]), z0(v[6 + i])) for i in range(5))
+        if ghost:                                       # 預演沒有即時速度
+            t = "\n".join("%-3s%9.1f" % (a, z0(b)) for a, b, _ in rows) + "\n\n" + "\n".join("A%d %9.2f" % (i + 1, z0(a)) for i, a in enumerate(q))
         t += tr("\n\n夾爪  ") + {True: "TRUE", False: "FALSE", None: "--"}[self.grip]
-        self.create_text(10, 8, anchor="nw", text=t, fill="#6fc3ff" if ghost else "#39d98a", font=("Consolas", 10))
+        self.create_text(10, 8, anchor="nw", text=t, fill="#6fc3ff" if ghost else "#c3ccd5", font=("Consolas", 10))
 
     def draw(self):
         w, h = self.winfo_width(), self.winfo_height()
@@ -378,6 +391,10 @@ class View(tk.Canvas):
         q, xy, ghost = self.last
         M = model(q, xy, .5 if self.grip is None else 0.0 if self.grip else 1.0)    # 開合只是示意，真機沒有夾爪位置回授
         tip = joints(q, xy)[3]
+        if ghost:                                       # 預演的手臂偏藍，才不會以為是真的在動
+            M.quads = [(P, n, tuple(int(b * (.45 + sum(col) / 700)) for b in (92, 160, 232)), k) for P, n, col, k in M.quads]
+        for p, col in self.blocks:
+            M.block(p, col)
         if self.cams:
             for m in (V.objects(), V.rig()):
                 M.quads += m.quads

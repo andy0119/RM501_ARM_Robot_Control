@@ -6,9 +6,8 @@ import sys
 import time
 import tkinter as tk
 from rm501 import camera as K
+from rm501.look import BAD, BG, CARD, DIM, F, GREEN, KEY, ON, SCREEN, TXT, btn, entry
 
-BG, CARD, TXT, DIM, KEY, ON, GREEN, BAD = "#1c2127", "#272e36", "#eef2f5", "#93a1ae", "#3a4550", "#e8812a", "#2e9e5b", "#ff8f8f"
-F = "Microsoft JhengHei UI"
 W, H = 560, 420
 FOLDER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "photos")
 
@@ -20,9 +19,9 @@ class Panel:
         self.role, self.title, self.model, self.cam, self.seen, self.best = role, title, model, None, -1, 0.0
         f = self.f = tk.Frame(parent, bg=CARD, padx=10, pady=8)
         f.pack(side="left", padx=6, pady=6, anchor="n")
-        self.head = tk.Label(f, text=title, bg=CARD, fg=ON, font=(F, 13, "bold"))
+        self.head = tk.Label(f, text=title, bg=CARD, fg=TXT, font=(F, 13, "bold"))
         self.head.pack(anchor="w")
-        self.c = tk.Canvas(f, width=W, height=H, bg="#0d1014", highlightthickness=0)
+        self.c = tk.Canvas(f, width=W, height=H, bg=SCREEN, highlightthickness=0)
         self.c.pack(pady=6)
         self.img = None
         r = tk.Frame(f, bg=CARD)
@@ -36,8 +35,8 @@ class Panel:
                        activeforeground=TXT, font=(F, 10)).pack(side="left")
         r = tk.Frame(f, bg=CARD)
         r.pack(fill="x", pady=4)
-        for t, c, col in ((tr("存照片"), self.save, GREEN), (tr("白平衡 (對白紙)"), lambda: self.cam and self.cam.white(), KEY), (tr("對焦重新計算"), self.reset, KEY)):
-            tk.Button(r, text=t, command=c, bg=col, fg="white", activebackground=ON, relief="flat", font=(F, 10)).pack(side="left", padx=(0, 6), ipadx=6, ipady=2)
+        for t, c, col in ((tr("存照片"), self.save, KEY), (tr("白平衡 (對白紙)"), lambda: self.cam and self.cam.white(), KEY), (tr("對焦重新計算"), self.reset, KEY)):
+            btn(r, t, c, col, 10).pack(side="left", padx=(0, 6), ipadx=6, ipady=2)
         self.bar = tk.Canvas(f, width=W, height=24, bg=BG, highlightthickness=0)
         self.bar.pack(pady=(4, 0))
         self.info = tk.Label(f, text="", bg=CARD, fg=DIM, font=(F, 10), justify="left", anchor="w", wraplength=W)
@@ -121,10 +120,10 @@ class App:
         root.configure(bg=BG)
         t = tk.Frame(root, bg=BG)
         t.pack(fill="x", padx=12, pady=(10, 0))
-        tk.Button(t, text=tr("重新尋找相機"), command=self.scan, bg=KEY, fg="white", activebackground=ON, relief="flat", font=(F, 11)).pack(side="left", ipadx=8, ipady=3)
+        btn(t, tr("重新尋找相機"), self.scan).pack(side="left", ipadx=8, ipady=3)
         tk.Label(t, text=tr("鏡頭到物體的距離 (cm)"), bg=BG, fg=DIM, font=(F, 10)).pack(side="left", padx=(16, 4))
         self.dist = tk.StringVar(value="50")
-        tk.Entry(t, textvariable=self.dist, width=6, bg=CARD, fg=TXT, insertbackground=TXT, relief="flat", justify="right", font=("Consolas", 12)).pack(side="left", ipady=2)
+        entry(t, self.dist, 6).pack(side="left", ipady=2)
         self.msg = tk.Label(t, text="", bg=BG, fg=BAD, font=(F, 10), justify="left")
         self.msg.pack(side="left", padx=14)
         b = tk.Frame(root, bg=BG)

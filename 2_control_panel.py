@@ -21,6 +21,7 @@ from rm501.kinematics import Unreachable, check_limits, fk, ik, line, nearest, r
 from rm501.robot import Robot
 from rm501.track import Segment, Track
 from rm501.view3d import View, joints, plan_frames
+from rm501.vision_tab import VisionTab
 from rm501.xy import XY
 
 BG, CARD, EDGE, TXT, DIM = "#1c2127", "#272e36", "#38424d", "#eef2f5", "#93a1ae"
@@ -226,7 +227,7 @@ class Pendant:
         h = tk.Frame(o, bg=CARD)
         h.pack(fill="x", pady=(0, 4))
         self.tab = {}
-        for n in (tr("路徑程式"), tr("3D 軌跡")):
+        for n in (tr("路徑程式"), tr("3D 軌跡"), tr("鏡頭")):
             self.tab[n] = [self.btn(h, n, lambda n=n: self.show_tab(n), width=10, pady=2), tk.Frame(o, bg=CARD)]
             self.tab[n][0].pack(side="left", padx=2)
         r = self.runbar = tk.Frame(o, bg=CARD)
@@ -238,6 +239,7 @@ class Pendant:
         for t, f in ((tr("說明"), self.help), (tr("存檔"), self.save), (tr("開啟檔案"), self.load)):
             self.btn(h, t, f, KEY, 10, pady=3).pack(side="right", padx=2, ipadx=6)
         self.view_tab(self.tab[tr("3D 軌跡")][1])
+        self.vision = VisionTab(self, self.tab[tr("鏡頭")][1])
         c = self.tab[tr("路徑程式")][1]
         t = tk.Frame(c, bg=BG)
         t.pack(fill="both", expand=True, pady=4)
@@ -473,6 +475,7 @@ class Pendant:
         if self.cams:
             self.close_cams()
             return
+        self.vision.release()                       # 同一台相機不能兩邊同時用
         self.realb.configure(text=tr("連接相機中…"), state="disabled")
         box = []
 
@@ -527,6 +530,8 @@ class Pendant:
         for k, (b, f) in self.tab.items():
             b.configure(bg=ON if k == n else KEY)
             f.pack(fill="both", expand=True) if k == n else f.pack_forget()
+        if n == tr("鏡頭"):
+            self.try_(self.vision.open)
 
     def base_pos(self):
         try:
@@ -879,6 +884,7 @@ class Pendant:
         """換成另一個手臂 (真機或模擬)，重建畫面，程式內容保留。"""
         text = self.text()
         self.close_cams()
+        self.vision.release()
         self.alive = False
         self.halt.set()
         for w in self.root.winfo_children():
@@ -1303,6 +1309,7 @@ class Pendant:
                 self.root.after(10, f)
         elif r.fault:
             self.say(r.fault, "#ff8f8f")
+        self.vision.tick()
 
     def switch_lang(self, new):
         """換語言要重新開啟程式。會回到模擬模式，所以馬達要先關。"""
@@ -1321,6 +1328,7 @@ class Pendant:
         if self.r.enabled and not messagebox.askyesno(tr("關閉"), tr("關閉後馬達會斷電，手臂可能下墜。確定？")):
             return
         self.close_cams()
+        self.vision.release()
         self.alive = False
         self.halt.set()
         if isinstance(self.r, NoArm) and self.xy:

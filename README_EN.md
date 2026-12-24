@@ -10,7 +10,7 @@ A Python control system for the Mitsubishi RM-501 5-axis arm, its electric gripp
 - **Forward/inverse kinematics**: finds the gripper angle automatically, shows the reachable range, and lifts first if a move would hit the table
 - **Path programs**: `PTP`, `LIN`, `CONT`, `LOOP`, `FOR`, `IF`, subprograms, `BASE`, `TOOL`, checked as you type
 - **3D simulation**: preview paths, show trails and speeds, import STL / OBJ, drag the arm
-- **Cameras**: live images from two Basler cameras, focusing, saving photos, and ChArUco lens calibration
+- **Cameras**: live images from two Basler cameras, focusing, saving photos, ChArUco lens calibration, and coordinate conversion: the outside camera finds objects, the arm camera moves in to check
 - **Protection**: joint limits, stop when an axis cannot follow, E-stop, watchdog power-off
 
 **Tested on the real machine:** automatic calibration of the five axes, gripper direction, automatic calibration and moves of the table (December 2026). Everything else, such as path programs, has only been tested in simulation. Read "Real machine" and "Safety" before connecting it.
@@ -237,7 +237,22 @@ cam.close()
 5. Hold the board at different angles; a photo is taken automatically when it is still. Follow the on-screen hints and press "Calculate" after about 15 photos
 6. A mean error below 0.5 px is very good, below 1 is usable. Results are saved in `calib`
 
-This step finds the lens's own focal length and distortion. **The camera's position relative to the arm is the next step and is not done yet**: the gripper must touch the four corners of the board, which needs the arm working.
+This step finds the lens's own focal length and distortion. Do it once for each camera. For the camera's position relative to the arm, see the next section.
+
+## Coordinate conversion ("Cameras" tab in the panel)
+
+Turns points in the picture into arm X, Y, Z. The outside camera (eye-to-hand) finds objects; the arm camera (eye-in-hand) moves in and measures again. **Tested in simulation only, not on the real machine yet.** Open the tab in simulation to practice without cameras.
+
+1. **Prepare**: zero or auto-calibrate the arm first. Press "Connect cameras". If a lens is not calibrated yet, press "Lens cal"; both cameras need it
+2. **Coords**: lay the board flat on the table, 35 ~ 48 cm in front of the arm and in view of the outside camera, then do not move it. Press "Auto shoot"; the arm takes photos from 14 poses. Then press "Calculate". You can also move the arm yourself and press "Shoot here" at each pose, at least 8 photos
+3. **Find**: enter the object height, press "Empty table", put the objects down, press "Find objects". Click the left picture to choose another object. Partly visible objects do not count
+4. **Confirm**: press "Check with arm cam". The arm camera moves over, measures again and shows the difference between the two cameras in mm. Then use "Move above", or "Add to program" to create a point `P1` for `PTP P1`
+
+- The result is saved in `calib/handeye.json`. If a camera, the outside stand or the table has moved, take new board photos
+- Focus the arm camera at 30 ~ 40 cm and use the same focus for the lens calibration. Auto shoot rolls the gripper 90° both ways, so the camera cable must be long enough
+- If the board has a thickness (for example glued on acrylic), subtract it from the object height
+- If the arm angles vary by 0.1°, coordinates are off by about 1 ~ 3 mm (from simulation)
+- **With a 25 mm lens 67 cm above the table, the outside camera sees only about 10 x 7 cm.** To see the whole table, use a shorter lens; 6 mm sees about 40 x 30 cm. Change `CAMERAS` in `config.py` too
 
 ## Tests
 

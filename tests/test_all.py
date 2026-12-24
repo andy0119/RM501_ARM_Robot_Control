@@ -333,6 +333,36 @@ else:
         cam.n, cam.t0 = -1, time.monotonic() - n * 1.2 - .1; cam.step(); v = cal.look(cam.frame)
         if cal.why_not(v) is None: cal.add(v)
     cal.solve(); ok("校正焦距誤差 < 0.5%", abs(cal.K[0, 0] / cam.K[0, 0] - 1) < .005 and cal.result["error_px"] < .3, cal.result["error_px"])
+# --- 鏡頭座標轉換：模擬的相機位置故意和 config.py 不同，要算得回來 ---
+try:
+    import numpy as np
+    from rm501 import handeye as HE
+except ImportError:
+    print("略過鏡頭座標測試 (沒有 opencv-python)")
+else:
+    from math import atan2, cos, degrees, radians, sin
+    from rm501 import camview
+    q = [12, -20, -60, -70, 25]; T = HE.hand(q) @ HE.nominal("hand"); p = camview.pose("hand", q, (0, 0))
+    ok("手腕座標和 3D 圖一致", np.abs(T[:3] - np.column_stack([p[1], p[2], p[3], p[0]])).max() < 1e-9)
+    room = HE.Room(); see = lambda role, q: HE.Q.find(room.view(role, q)); todo = HE.poses(HE.nominal("hand"), room.B(), room.size, C.HOME_POSE)
+    shots = [HE.Shot(s, a, room.cams["hand"]) for a in todo for s in [see("hand", a)] if s and len(s.ids) >= HE.Q.MIN]; outs = [HE.Shot(see("out", q), q, room.cams["out"])]
+    cal = HE.solve(shots, outs); gap = lambda a, b: np.linalg.norm((np.array(a) - b)[:3, 3]) * 1000
+    ok("自動拍的姿勢都看得到校正板", len(shots) == len(todo) == 14, len(shots))
+    ok("  算出兩台相機的位置", gap(cal["hand"], room.true["hand"]) < .2 and gap(cal["out"], room.true["out"]) < .5, (cal["error_mm"], cal["out_error_mm"]))
+    rng = np.random.default_rng(0); rough = HE.solve([HE.Shot(see("hand", a), [v + rng.normal(0, .1) for v in a], room.cams["hand"]) for a in todo], outs)
+    ok("  手臂角度有 0.1 度誤差", gap(rough["hand"], room.true["hand"]) < 5 and gap(rough["board"], room.B()) < 5, rough["error_mm"])
+    room.show = "none"; empty = room.view("out", q); room.show = "cubes"; want = room.cubes[0]
+    t = HE.things(room.view("out", q), HE.camera(cal, "out", q), room.cams["out"], cal, .024, empty)
+    ok("外面鏡頭找到方塊 (被切到的不算)", len(t) == 1 and max(abs(t[0].x - want[0]), abs(t[0].y - want[1])) < .001 and abs(t[0].size[0] - 24) < 1, [(v.x, v.y, v.size) for v in t])
+    a = HE.look(np.array(cal["hand"]), t[0].x, t[0].y, t[0].z - .012, C.HOME_POSE)
+    g = HE.things(room.view("hand", a), HE.camera(cal, "hand", a), room.cams["hand"], cal, .024)
+    ok("手臂鏡頭斜著看也量得準", g and max(abs(g[0].x - want[0]), abs(g[0].y - want[1])) < .001 and abs(g[0].angle - want[2]) < 1, g and (g[0].x, g[0].y, g[0].angle))
+    up, n = HE.hand([degrees(atan2(g[0].y, g[0].x)), 0, 0, -180, g[0].roll()]), radians(want[2])
+    ok("  夾爪轉到和方塊的邊平行", min(abs(up[:3, 0] @ v) for v in ((cos(n), sin(n), 0), (-sin(n), cos(n), 0))) < .02)
+    err("  太遠看不到", lambda: HE.look(HE.nominal("hand"), 1.2, 0, 0, C.HOME_POSE), Unreachable, "看不到")
+    err("照片太少", lambda: HE.solve(shots[:5], outs), ValueError, "至少"); err("姿勢都一樣", lambda: HE.solve(shots[:1] * 9, outs), ValueError, "太少")
+    HE.FILE = os.path.join(tempfile.mkdtemp(), "h.json"); HE.Q.FOLDER = os.path.dirname(HE.FILE); ok("沒有檔案", HE.load() is None and HE.lens("hand") is None)
+    HE.save(cal); ok("存檔再讀回來", HE.load() == cal)
 # --- 感測器測試的判斷 ---
 from rm501.core import deg_to_counts
 from rm501.sensors import Recorder

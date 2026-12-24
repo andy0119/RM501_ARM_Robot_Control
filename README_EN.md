@@ -9,7 +9,7 @@ A Python control system for the Mitsubishi RM-501 5-axis arm, its electric gripp
 - **Manual control**: A1~A5, X Y Z and RX RY can be jogged by holding a button, moved in small steps, or sent to a typed target
 - **Forward/inverse kinematics**: finds the gripper angle automatically, shows the reachable range, and lifts first if a move would hit the table
 - **Path programs**: `PTP`, `LIN`, `CONT`, `LOOP`, `FOR`, `IF`, subprograms, `BASE`, `TOOL`, checked as you type
-- **Tasks**: the panel only controls the arm; what to do is written in separate files that you import. "Sort by colour" is included
+- **Tasks**: build them step by step with buttons, no programming needed. You can also import your own Python or MATLAB programs
 - **3D simulation**: preview paths, show trails and speeds, import STL / OBJ, drag the arm
 - **Cameras**: live images from two Basler cameras, focusing, saving photos, ChArUco lens calibration, and coordinate conversion: the outside camera finds objects, the arm camera moves in to check
 - **Protection**: joint limits, stop when an axis cannot follow, E-stop, watchdog power-off
@@ -162,13 +162,23 @@ Push each axis slowly by hand. It records the angle where each sensor triggers a
 
 One axis moves at a time: go to 15° before the trigger → touch the sensor at 2°/s → back off 3° → touch twice more at 0.5°/s → compute the origin → go home. It stops if the two touches differ by more than 0.5°, if the sensor is not found within 10° extra travel, or if the sensor stays on. **It never drives into the mechanical stops.** Accuracy depends on how well the arm was aligned by hand in B2. It also works in simulation, with a made-up origin error for practice. **Not yet tested on the real arm.**
 
-**D. Importing tasks**
+**D. Building tasks**
 
 The panel only controls the arm; what to do comes from a "task". One file is one task, stored in the `tasks` folder.
 
-1. Open the "Tasks" tab, press "Import" and choose a `.py`, `.txt` (a path program from the panel) or `.m` (MATLAB) file. "New task" starts one from a template
-2. Select a task and press "Run". It asks before moving, and "Stop" stops it at any time. Save changes to the file and press "Run" again to use them
-3. Text printed by the task and errors (with the line number) appear below
+*With buttons (no programming)*
+
+1. Open the "Tasks" tab, press "New task" and give it a name
+2. Fixed positions: move the fingertip to the object with the buttons on the left and press "Pick here"; move to the target and press "Put here". When it runs, the arm first goes 8 cm above the position and then straight down. **Fixed positions do not avoid things in the way**; add a "Move here" step in between to go around them
+3. With the camera: press "Find and pick" and choose the colour, where to place it and how many
+4. You can also add "Move here", "Wait" and "Go home". ▲▼ changes the order, "Change" edits the numbers, "Run this step" tries one step, and the button on the right sets how often it repeats
+5. Press "Run". It asks before moving, and "Stop" stops it at any time. Steps that cannot be reached turn red with the reason
+
+Steps that do not move the arm, such as "Look only", run with the motor off.
+
+*Importing a program*
+
+Press "Import" and choose a `.py`, `.txt` (a path program from the panel) or `.m` (MATLAB) file. Text printed by the program and errors (with the line number) appear below. A task built with buttons is an ordinary `.py` too: "Code" opens it. Once it contains something the buttons cannot make, it can only be changed with "Code".
 
 A `.py` file needs `run(arm)`. Units are mm and degrees, the same numbers as on the panel:
 
@@ -182,8 +192,8 @@ def run(arm):
     arm.home()
 ```
 
-- **Moving**: `arm.move` `arm.line` `arm.joints` `arm.home` `arm.close` `arm.open` `arm.table` `arm.speed` `arm.wait`
-- **Cameras**: `arm.find` `arm.check` `arm.pick` `arm.spot`; calculate the coordinates on the "Cameras" tab first
+- **Moving**: `arm.grab` `arm.put` `arm.move` `arm.line` `arm.joints` `arm.home` `arm.close` `arm.open` `arm.table` `arm.speed` `arm.wait`
+- **Cameras**: `arm.collect` (picks them all) `arm.see` `arm.find` `arm.check` `arm.pick` `arm.spot`; calculate the coordinates on the "Cameras" tab first
 - **Using another vision program**: `arm.photo()` gives you the picture; turn your pixel result into arm coordinates with `arm.to_table`, then hand it to `arm.pick` with `arm.item`. The grip and the path are planned as usual:
 
 ```python
@@ -209,7 +219,7 @@ end
   Running it needs MATLAB, or the free [Octave](https://octave.org/) if there is none. Starting MATLAB takes ten seconds or more each time. With only `[x y]`, the panel measures the angle and size itself, which needs the empty table picture; without it the object is taken as a 24 mm block that is not turned. The `.m` only looks at the picture, so remove any code that opens a camera or moves the arm
 - **Path programs**: `arm.run("HOME")`
 
-Press "Help" on the "Tasks" tab for everything. Joint limits, stopping when an axis cannot follow and the watchdog also protect tasks, and they never go faster than the panel speed. **But a task is a real program: only import files you trust.** Included: `sort_colors.py` sorts by colour, `pick_and_place.txt` picks at fixed positions. Tested in simulation only so far
+Press "Help" on the "Tasks" tab for everything. Joint limits, stopping when an axis cannot follow and the watchdog also protect tasks, and they never go faster than the panel speed. **But a task is a real program: only import files you trust.** Included: `sort_colors.py` sorts by colour, `pick_and_place.py` picks at fixed positions. Tested in simulation only so far
 
 **E. Controlling the arm without the panel**: see `example_pick.py`
 

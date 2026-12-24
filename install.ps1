@@ -23,6 +23,10 @@ function Install-RM501 {
             Copy-Item $old $keep
             Write-Host "  原本的設定不一樣，已備份成 $keep"
         }
+        foreach ($f in Get-ChildItem -Path (Join-Path $src 'tasks') -File) {     # 附的任務如果改過，舊的留成 .bak
+            $old = Join-Path $dir ('tasks/' + $f.Name)
+            if ((Test-Path $old) -and (Get-FileHash $old).Hash -ne (Get-FileHash $f.FullName).Hash) { Copy-Item $old ($old + '.bak') -Force }
+        }
         Get-ChildItem -Path $src -Force | Copy-Item -Destination $dir -Recurse -Force
 
         Write-Host '[2/3] 安裝 Python 和套件'

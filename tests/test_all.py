@@ -538,7 +538,7 @@ err("  沒有 run(arm) 不能匯入", lambda: K.bring(put_task("b.py", "def go()
 r = Robot(simulate=True); r.zero(); r.enable(); go_task(f, r)
 ok("  執行、呼叫同資料夾的檔案、print 顯示在面板", said == ["hi 7", .5, "10 -10 -20 -80 0"] and r.grip is True, said)
 open(os.path.join(K.FOLDER, "helper_x.py"), "w").write("V = 12345\n"); go_task(f, r); ok("  同資料夾的檔案改了也會用新的", said[0] == "hi 12345", said)
-err("  出錯會說第幾行", lambda: go_task(put_task("e.py", "def run(arm):\n    arm.home()\n    arm.move(900, 0, 0)\n"), r), RuntimeError, "第 3 行")
+err("  出錯會說第幾行", lambda: go_task(put_task("e.py", "def run(arm):\n    x = 900\n    arm.move(x, 0, 0)\n"), r), RuntimeError, "第 3 行"); err("  用按鈕建的說第幾步", lambda: go_task(put_task("e2.py", "def run(arm):\n    arm.home()\n    arm.move(900, 0, 0)\n"), r), RuntimeError, "第 2 步")
 w = put_task("w.py", "def run(arm):\n    while True:\n        try: arm.wait(60)\n        except Exception: pass\n"); threading.Timer(.5, halt.set).start(); t0 = time.time(); err("  中止時任務自己攔不住", lambda: go_task(w, r), RuntimeError, "已停止"); ok("    馬上停", time.time() - t0 < 1.5 and r.enabled, time.time() - t0)
 w = put_task("m.py", "def run(arm):\n    arm.joints(60, 0, 0, -90, 0)\n    arm.joints(0, 0, 0, -90, 0)\n"); threading.Timer(.8, lambda: (halt.set(), r.stop())).start(); err("  移動中也能中止", lambda: go_task(w, r), RuntimeError, "已停止"); ok("    沒有走完", r.fb[0] < 55, r.fb[0])
 p = put_task("t.txt", "PTP A1 5, A2 -10, A3 -20, A4 -80, A5 0\nGRIP FALSE\n"); go_task(p, r); ok("  路徑程式也能當任務", abs(r.fb[0] - 5) < .3 and r.grip is False, r.fb)
@@ -561,7 +561,51 @@ else:
     err("  .m 出錯會說原因", lambda: _go("m2.m", "function p = m2(img)\n  p = nope(img);\nend\n"), RuntimeError, "nope"); err("    位置在照片外面", lambda: _go("m3.m", "function p = m3(img)\n  p = [9000 1];\nend\n"), RuntimeError, "外面")
     t0 = time.time(); v = ML.call(put_task("m4.m", "function p = m4(img)\n  pause(30); p = [1 1];\nend\n"), _im, lambda: time.time() - t0 > 1); ok("  .m 算到一半也能中止", v == (None, None) and time.time() - t0 < 5, time.time() - t0)
 r.disable(); err("  馬達關了不會動", lambda: go_task(f, r), RuntimeError, "馬達"); r.close(); K.FOLDER = _kf
-ok("  附的任務都能用", [t.bad for t in K.listing()] == [""] * len(K.listing()) and len(K.listing()) >= 2 and TP.check(TP.load(os.path.join(K.FOLDER, "pick_and_place.txt")), C.HOME_POSE, (0, 0)), [t.name for t in K.listing()])
+# 用按鈕建的任務
+import inspect as _in, types as _ty
+from rm501.kinematics import route
+from rm501 import steps as ST
+_sig = lambda n: [(k, ST.MUST if v.default is v.empty else v.default) for k, v in list(_in.signature(getattr(K.Arm, n)).parameters.items())[1:]]
+ok("步驟的格子和 arm 的參數一樣", all(_sig(n) == [(k, d) for k, _, _, d in v] for n, v in ST.KINDS.items()) and set(ST.KINDS) - ST.STILL <= K.MOVES)
+_pl = ST.Plan('甲"乙', "說明", [ST.Step("home"), ST.Step("grab", x=400.0, y=0, z=15, ry=70), ST.Step("collect", color="紅", to=(380, 200), count=2, check=False), ST.Step("move", x=300, y=0, z=200.5), ST.Step("wait", sec=.5)], 3)
+_rt = ST.read(_pl.text()); ok("  存檔再讀一樣", _rt.text() == _pl.text() and (_rt.name, _rt.times, len(_rt.steps)) == ('甲"乙', 3, 5) and [_pl.text().split("\n")[s.line - 1].strip() for s in _rt.steps] == [s.code() for s in _rt.steps], _pl.text().split("\n")[6:9])
+_pl.times = 0; ok("  一直重複、沒有步驟也可以", ST.read(_pl.text()).times == 0 and ST.read(ST.Plan("空").text()).steps == [])
+_own = ["arm.home()  # 註解", "x = 1", "arm.move(a, 0, 0)", "arm.pick(1)", "arm.home(1)", "arm.move(1, 2)", "arm.wait('a')", "arm.wait(1, sec=2)", "arm.collect(count=0)", "for i in range(3):\n        arm.home()\n    arm.home()", "while 1 > 0:\n        arm.home()", "print('a')"]
+_not = [t for t in _own if ST.read("def run(arm):\n    %s\n" % t)]; ok("  自己寫的程式不會去改", not _not and ST.read("import os\ndef run(arm):\n    arm.home()\n") is None, _not)
+_bad = ST.check([ST.Step("home"), ST.Step("grab", x=900, y=0, z=15, ry=70), ST.Step("put", x=300, y=200, z=17, ry=70), ST.Step("line", x=300, y=200, z=600), ST.Step("joints", a1=0, a2=90, a3=0, a4=0, a5=0)]); ok("  到不了的步驟先說", sorted(_bad) == [1, 3, 4], _bad)
+_kf, K.FOLDER = K.FOLDER, tempfile.mkdtemp(); halt, said = threading.Event(), []
+r = Robot(simulate=True); r.override = 1.0; r.zero(); r.enable(); q = ik(.4, .05, .015, -70, 20); [r.move_joints(k) for k in route(r.command(), q)]
+_h = [ST.here(n, r.fb) for n in ("grab", "move", "line")]; ok("記下位置再算回去是同一個姿勢", all(max(abs(a - b) for a, b in zip(ik(*[s.v[k] / 1000 for k in "xyz"], -s.v["ry"], s.v["rx"]), r.fb)) < .5 for s in _h), _h[0].code())
+f = K.new("甲"); ST.Plan("甲", steps=[ST.Step("grab", x=400, y=0, z=15, ry=70), ST.Step("put", x=320, y=150, z=17, ry=70, rx=30), ST.Step("home")]).save(f); _g, _seen, _pt = r.gripper, [], K.Task(f)
+r.gripper = lambda c, **k: (_seen.append((c, [round(v * 1000) for v in fk(r.fb)[:3]], round(r.fb[4]))), _g(c, **k)); a = K.Arm(r, halt, said.append); K.start(_pt, a); r.gripper = _g
+ok("固定位置夾放：上方打開、下去夾、過去放", [c for c, _, _ in _seen] == [False, True, False] and _seen[0][1][2] > 60 and max(abs(u - v) for u, v in zip(_seen[1][1] + _seen[2][1], [400, 0, 15, 320, 150, 17])) <= 1 and _seen[2][2] == 30, _seen)
+ok("  知道現在做到哪一步", a._line == K.Task(f).plan.steps[-1].line, a._line)
+K.start(_pt, K.Arm(r, halt, said.append), _pt.plan.steps[0].line); ok("  只跑一步", r.grip is True and fk(r.fb)[2] > .06 and abs(r.fb[0]) < 1); err("  夾著東西不會再夾", lambda: K.start(_pt, K.Arm(r, halt, said.append)), RuntimeError, "第 1 步")
+r.gripper(False); r.disable(); a = K.Arm(r, halt, said.append); r.enable(); q = list(r.fb); err("馬達沒開時按執行，中途才開也不會動", a.home, RuntimeError, "馬達"); err("  夾爪也是", a.close, RuntimeError, "馬達"); a.wait(.05); r.disable()
+_eye = lambda **k: _ty.SimpleNamespace(**dict(dict(usable=lambda *a: None, cal=1, ready=False, blocking=lambda q: False, look_out=lambda h: None, found=[], list=None, later=[], places=None), **k))
+from rm501.places import block as _bk
+_t = _bk(.4, 0, 24, 24, 0, .024); _t.color = K.color_of("紅"); said.clear(); a = K.Arm(r, halt, said.append, _eye(found=[_t])); ok("看物體不用開馬達", len(a.see()) == 1 and len(a.see("綠")) == 0 and len(a.find()) == 1 and "X 400" in said[1], said[:2])
+a = K.Arm(r, halt, said.append, _eye(blocking=lambda q: True)); err("  手臂擋到鏡頭會說", a.find, RuntimeError, "擋到"); ok("  擋到還是可以看", a.see() == [])
+_vt = __import__("rm501.vision_tab", fromlist=["x"]).VisionTab; _nr = _ty.SimpleNamespace(ready=True, H=1, cams=dict(out=1, hand=1), lens=dict(out=1, hand=1), arm_ok=lambda: (_ for _ in ()).throw(RuntimeError("手臂")))
+_vt.usable(_nr, "out"); err("  外面鏡頭不管手臂的狀態，手臂鏡頭才要", lambda: _vt.usable(_nr, "hand"), RuntimeError, "手臂")
+class _Fake(K.Arm):
+    """桌上有三個，第二個第一次會沒夾到，第三個不能夾。"""
+    def find(self, color=None, height=None): return [K.Item(t, self.tr.get(i, 0)) for i, t in self.on.items() if color in (None, t.color)]
+    def check(self, item): self.log.append("check")
+    def spot(self, color): return self.sp
+    def pick(self, item, to=None):
+        i = next(k for k, t in self.on.items() if t is item.thing); self.log.append((i, to))
+        if i == 2: raise K.CannotPick("不能")
+        if i == 1 and not self.tr.get(1): self.tr[1] = 1; self.missed += 1; return
+        self.on.pop(i)
+def _fk(sp=(1, 1)):
+    a = _Fake(r, halt, said.append); a.log, a.tr, a.sp, a.on = [], {}, sp, {i: _bk(.35 + .05 * i, 0, 24, 24, 0, .024) for i in range(3)}
+    for i, c in enumerate("紅紅綠"): a.on[i].color = K.color_of(c)
+    return a
+a = _fk(); ok("全部夾完：沒夾到再試、不能夾就跳過", a.collect() == 2 and a.log == ["check", (0, None), "check", (1, None), "check", (1, None), "check", (2, None)], a.log)
+a = _fk(); ok("  最多幾個", a.collect(count=1, check=False) == 1 and a.log == [(0, None)], a.log); a = _fk(None); ok("  指定位置、夾著不放", a.collect(to=False) == 1 and a.log == ["check", (0, False)] and _fk(None).collect(to=(380, 200)) == 2)
+err("  沒有放置點會說", _fk(None).collect, RuntimeError, "放置點"); r.close(); K.FOLDER = _kf
+ok("  附的任務都能用", [t.bad for t in K.listing()] == [""] * len(K.listing()) and len(K.listing()) >= 2 and all(t.plan and not ST.check(t.plan.steps) for t in K.listing()), [t.name for t in K.listing()])
 import inspect as _ins, json as _js
 _en2 = _js.load(open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "rm501", "lang_en.json"), encoding="utf-8"))
 _no = [n for n, v in vars(K.Arm).items() if n[0] != "_" and _ins.getdoc(v) and n not in ("CannotPick", "Unreachable") and _ins.getdoc(v) not in _en2]; ok("  說明都有英文", not _no and "arm.pick" in K.help_text(), _no)

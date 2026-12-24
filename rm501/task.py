@@ -15,9 +15,11 @@ import types
 from . import config as C
 from . import matlab
 from . import path as P
+from . import steps as S
 from .kinematics import Unreachable, fk, ik, route
 
 FOLDER = os.path.join(C._HERE, "tasks")
+MOVES = {"home", "joints", "move", "line", "close", "open", "table", "run", "check", "pick", "grab", "put", "collect"}      # 一定會動到手臂的
 EMPTY = '''"""這裡寫這個任務在做什麼。"""
 NAME = "%s"
 
@@ -56,10 +58,10 @@ class CannotPick(ValueError):
 
 # ---------- 檔案 ----------
 class Task:
-    """一個任務檔。只讀文字，還不會執行。"""
+    """一個任務檔。只讀文字，還不會執行。plan = 用按鈕建的步驟 (自己寫的程式是 None)，moves = 一定會動到手臂。"""
 
     def __init__(self, file):
-        self.file, self.bad = file, ""
+        self.file, self.bad, self.plan, self.moves = file, "", None, True
         self.name, self.note = os.path.splitext(os.path.basename(file))[0], ""
         self.py = file.lower().endswith(".py")
         try:
@@ -67,7 +69,9 @@ class Task:
                 self.note = tr("路徑程式")
                 return
             with open(file, encoding="utf-8-sig") as f:
-                t = ast.parse(f.read())
+                text = f.read()
+            t, self.plan = ast.parse(text), S.read(text)
+            self.moves = any(isinstance(n, ast.Attribute) and getattr(n.value, "id", "") == "arm" and n.attr in MOVES for n in ast.walk(t))
             self.note = tr((ast.get_docstring(t) or "").strip())
             for n in t.body:
                 if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == "NAME":
@@ -115,20 +119,19 @@ def bring(src, over=False):
     return to
 
 
-def new():
-    """用範本開一個新的任務檔。"""
+def new(name=""):
+    """開一個新的任務，還沒有步驟。"""
     os.makedirs(FOLDER, exist_ok=True)
     n = 1
     while os.path.exists(os.path.join(FOLDER, "task_%d.py" % n)):
         n += 1
     f = os.path.join(FOLDER, "task_%d.py" % n)
-    with open(f, "w", encoding="utf-8") as h:
-        h.write(EMPTY % (tr("新任務 %d") % n))
+    S.Plan(name or tr("新任務 %d") % n).save(f)
     return f
 
 
-def start(task, arm):
-    """執行任務。在背景呼叫。每次都重新讀檔，改完存檔再按執行就是新的。"""
+def start(task, arm, only=None):
+    """執行任務。在背景呼叫。每次都重新讀檔，改完存檔再按執行就是新的。only = 只執行第幾行那一步。"""
     if FOLDER not in sys.path:
         sys.path.append(FOLDER)                 # 任務可以 import 同資料夾的檔案
     for n, m in list(sys.modules.items()):      # 那些檔案也可能改過，所以要重新讀
@@ -140,7 +143,12 @@ def start(task, arm):
             arm.run(P.load(task.file))
             return
         with open(task.file, encoding="utf-8-sig") as f:
-            code = compile(f.read(), task.file, "exec")
+            t = ast.parse(f.read())
+        if only:
+            run = [n for n in t.body if getattr(n, "name", "") == "run"][0]
+            run.body = [n for n in ast.walk(run) if isinstance(n, ast.Expr) and n.lineno == only]
+        code = compile(t, task.file, "exec")
+        arm._file = task.file
         m = types.ModuleType("rm501_task")
         m.__file__ = task.file
         m.print = lambda *a, sep=" ", **k: arm.say(sep.join(map(str, a)))
@@ -154,7 +162,8 @@ def start(task, arm):
         at = [f.lineno for f in traceback.extract_tb(e.__traceback__) if f.filename == task.file]
         if not at:
             raise
-        raise RuntimeError(tr("第 %d 行：%s") % (at[-1], str(e) or type(e).__name__)) from e
+        n = [s.line for s in task.plan.steps] if task.plan else []
+        raise RuntimeError((tr("第 %d 步：%s") % (n.index(at[-1]) + 1, e)) if at[-1] in n else tr("第 %d 行：%s") % (at[-1], str(e) or type(e).__name__)) from e
 
 
 def help_text():
@@ -199,18 +208,24 @@ class Arm:
     def __init__(self, robot, stop, say, vision=None, xy=None, height=24.0, scale=None):
         self._r, self._stop, self._say, self._v, self._xy, self._h = robot, stop, say, vision, xy, height
         self._scale, self._last, self._gone, self.missed = scale or (lambda k: None), None, [], 0
+        self._power = robot.enabled                 # 馬達沒開就只能用鏡頭。中途才開的也不算，因為沒有先問過周圍淨空
+        self._file, self._line = None, 0            # 現在執行到哪一行，給面板顯示
 
     # ---------- 移動 ----------
     def _alive(self):
+        """每個動作前後都會來這裡：按了中止就離開，動手臂的任務馬達斷電也要停。"""
         if self._stop.is_set():
             raise Stopped()
-        if not self._r.enabled:
+        if self._power and not self._r.enabled:
             raise RuntimeError(self._r.fault or tr("馬達已停用，任務中止"))
+        f = sys._getframe(1)
+        while f and f.f_code.co_filename != self._file:
+            f = f.f_back
+        self._line = f.f_lineno if f else self._line
 
     def _do(self, fn, *a, **k):
-        """執行一個會動的動作。按了中止就離開整個任務。"""
+        """執行一個動作。按了中止就離開整個任務。"""
         self._alive()
-        self._r.speed = 1.0
         try:
             out = fn(*a, **k)
         except Exception:
@@ -219,6 +234,13 @@ class Arm:
             raise
         self._alive()
         return out
+
+    def _go(self, fn, *a, **k):
+        """執行一個手臂會動的動作。"""
+        if not self._power:
+            raise RuntimeError(tr("這一步要動手臂，請先按上方的「馬達」開啟再執行"))
+        self._r.speed = 1.0
+        return self._do(fn, *a, **k)
 
     def _way(self, q):
         """走到 q，中間會碰到桌面或桌上的東西就先抬高。"""
@@ -232,7 +254,7 @@ class Arm:
         else:
             way = route(self._r.command(), q)
         for k in way:
-            self._do(self._r.move_joints, k)
+            self._go(self._r.move_joints, k)
 
     def home(self):
         """回原點姿勢 (站直)。"""
@@ -240,33 +262,51 @@ class Arm:
 
     def joints(self, a1, a2, a3, a4, a5):
         """五個關節一起走到這些角度。"""
-        self._do(self._r.move_joints, [a1, a2, a3, a4, a5])
+        self._go(self._r.move_joints, [a1, a2, a3, a4, a5])
 
     def move(self, x, y, z, ry=None, rx=0.0):
         """指尖到 X Y Z。ry = 夾爪俯仰 (90 朝下、0 水平，不填就自動選)，rx = 夾爪自轉。走的不是直線。"""
         self._way(ik(x / 1000, y / 1000, z / 1000, None if ry is None else -ry, rx))
 
-    def line(self, x, y, z):
-        """指尖走直線到 X Y Z，夾爪角度不變。"""
-        self._do(self._r.move_line, x / 1000, y / 1000, z / 1000)
+    def line(self, x, y, z, ry=None, rx=None):
+        """指尖走直線到 X Y Z。ry、rx 不填就是夾爪角度不變。"""
+        self._go(self._r.move_line, x / 1000, y / 1000, z / 1000, None if ry is None else -ry, rx)
 
     def close(self):
         """夾緊。"""
-        self._do(self._r.gripper, True)
+        self._go(self._r.gripper, True)
 
     def open(self):
         """打開。"""
-        self._do(self._r.gripper, False)
+        self._go(self._r.gripper, False)
+
+    def grab(self, x, y, z, ry, rx=0.0):
+        """夾固定位置的東西，不用鏡頭：到正上方、打開、直直下去、夾緊、直直上來。X Y Z 是夾的時候指尖的位置。"""
+        if self._r.grip:
+            raise RuntimeError(tr("夾爪現在是夾著的。有東西就先放下，再按「FALSE 打開」"))
+        self._visit(self.open, self.close, x, y, z, ry, rx)
+
+    def put(self, x, y, z, ry, rx=0.0):
+        """放到固定的位置：到正上方、直直下去、打開、直直上來。X Y Z 是放的時候指尖的位置。"""
+        self._visit(lambda: None, self.open, x, y, z, ry, rx)
+
+    def _visit(self, before, there, x, y, z, ry, rx):
+        q = S.above(x / 1000, y / 1000, z / 1000, ry, rx)
+        self._way(q)
+        before()
+        self.line(x, y, z, ry, rx)
+        there()
+        self.line(x, y, fk(q)[2] * 1000, ry, rx)
 
     def table(self, x, y):
         """底板移到 X Y (counts)。"""
         if self._xy is None or not self._xy.homed:
             raise RuntimeError(tr("底板還沒歸零") if self._xy else tr("現在不能動底板，請先切到底板或用模擬"))
-        self._do(self._xy.move, [x, y], self._stop)
+        self._go(self._xy.move, [x, y], self._stop)
 
     def run(self, text):
         """執行一段路徑程式 (和「路徑程式」那一頁同樣的寫法)。"""
-        self._do(P.run, self._r, text, self._stop)
+        self._go(P.run, self._r, text, self._stop)
 
     def speed(self, percent):
         """之後的動作用百分之幾的速度。上限是面板上設的速度，不會比它快。"""
@@ -327,10 +367,60 @@ class Arm:
         """用外面鏡頭找物體，大的在前面。color = 只要這個顏色，height = 物體高度 (mm)。手臂擋到鏡頭會先回原點姿勢。"""
         v = self._eyes("out")
         color = color and color_of(color)
-        if v.blocking(self._r.fb):
-            self.home()
+        self._clear(v)
         self._do(v.look_out, (self._h if height is None else height) / 1000)
         return [t for t in self._seen() if color in (None, t.color)]
+
+    def _clear(self, v):
+        """手臂擋到外面鏡頭就先回原點姿勢。"""
+        if v.blocking(self._r.fb):
+            if not self._power:
+                raise RuntimeError(tr("手臂擋到外面鏡頭。請先把手臂移開，或開馬達讓它自己移開"))
+            self.home()
+
+    def see(self, color=None, height=None):
+        """外面鏡頭拍一張，把看到的物體和位置寫出來。手臂不會動，馬達不用開。"""
+        v = self._eyes("out")
+        color = color and color_of(color)
+        if v.blocking(self._r.fb):
+            self.say(tr("手臂擋到鏡頭的一部分，可能會漏看"))
+        self._do(v.look_out, (self._h if height is None else height) / 1000)
+        out = [t for t in self._seen() if color in (None, t.color)]
+        self.say(tr("看到 %d 個物體") % len(out))
+        for t in out:
+            self.say(tr("%s　X %.0f Y %.0f　%.0f x %.0f mm　%.0f°") % (t.color, t.x, t.y, *t.size, t.angle))
+        return out
+
+    def collect(self, color=None, to=None, count=None, height=None, check=True):
+        """用外面鏡頭找物體，一個一個夾起來放好，直到沒有了，回傳放好幾個。
+        color = 只要這個顏色。to = (X, Y) 放到那裡，不填就放到那個顏色的放置點，False = 夾著不放 (只夾一個)。
+        count = 最多幾個。check = 夾之前用手臂鏡頭再量一次，比較準。沒夾到的會再試一次，不能夾的會跳過。"""
+        skip, done, old, told = [], 0, self.missed, False
+        while True:
+            seen = [t for t in self.find(color, height) if t.tries < 2 and not any(t.near(s) for s in skip)]
+            todo = [t for t in seen if to is not None or self.spot(t.color)]
+            if len(todo) < len(seen) and not told:
+                told = tr("還沒設定放置點，所以不夾：%s。在「鏡頭」按「放置點」設定") % tr("、").join(sorted({t.color for t in seen if t not in todo}))
+                if not todo and not done:
+                    raise RuntimeError(told)
+                self.say(told)
+            got = done - (self.missed - old)
+            if not todo or count and got >= count:
+                break
+            t = todo[0]
+            self.say(tr("%s　X %.0f Y %.0f，還有 %d 個") % (t.color, t.x, t.y, len(todo)))
+            try:
+                if check:
+                    self.check(t)
+                self.pick(t, to)
+                if to is False:
+                    return 1
+                done += 1
+            except CannotPick as e:
+                self.say(tr("跳過 %s：%s") % (t.color, e))
+                skip.append(t)
+        self.say(tr("放好 %d 個，跳過 %d 個，沒夾到 %d 次") % (got, len(skip), self.missed - old))
+        return got
 
     def _seen(self):
         """剛才看到的物體。順便看上次夾的有沒有夾走。"""
@@ -355,8 +445,7 @@ class Arm:
         color = 找到的算什麼顏色 (會放到那個顏色的放置點)，height = 物體高度 (mm)，size = 不知道大小時用的長短邊 (mm)。"""
         v = self._eyes("out")
         color, h = color and color_of(color), (self._h if height is None else height) / 1000
-        if v.blocking(self._r.fb):
-            self.home()
+        self._clear(v)
         img = self._do(v.look, "out")
         self.say(tr("%s 計算中，第一次開 MATLAB 要等一下") % file)
         at, mask = matlab.call(os.path.join(FOLDER, file), img, self._stop.is_set)
@@ -380,7 +469,7 @@ class Arm:
         v = self._eyes("hand")
         v.sel, v.good = item.thing, None
         try:
-            self._do(v.measure, item.thing, v.watch_from(item.thing))
+            self._go(v.measure, item.thing, v.watch_from(item.thing))
         except (Unreachable, v.Unseen) as e:
             raise CannotPick(str(e))
         v.later.append(v.list)
@@ -396,7 +485,7 @@ class Arm:
         沒有放置點也是夾著不放。不能夾的時候丟 arm.CannotPick，手臂不會動。"""
         v = self._eyes()
         if self._r.grip:
-            raise RuntimeError(tr("夾爪還夾著東西，請先放下"))
+            raise RuntimeError(tr("夾爪現在是夾著的。有東西就先放下，再按「FALSE 打開」"))
         if v.sel is not item.thing:
             v.sel, v.good = item.thing, None
         v.to = to if to in (None, False) else (to[0] / 1000, to[1] / 1000)
@@ -406,7 +495,7 @@ class Arm:
                 raise CannotPick(v.why)
             if v.found:
                 v.later.append(v.list)
-            put = self._do(v.fetch)
+            put = self._go(v.fetch)
         finally:
             v.to = None
         self._last = item, put

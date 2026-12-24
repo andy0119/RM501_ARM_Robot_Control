@@ -261,7 +261,8 @@ class VisionTab:
         """這幾台鏡頭現在能不能用。任務在背景執行時也會用到，所以不能碰視窗。"""
         if not self.ready or self.H is None:
             raise RuntimeError(tr("鏡頭還沒準備好，請先打開「鏡頭」那一頁"))
-        self.arm_ok()
+        if roles != ("out",):               # 外面鏡頭不用管手臂在哪裡，馬達斷電、底板模式都能拍
+            self.arm_ok()
         for r in roles:
             n = tr("外面鏡頭") if r == "out" else tr("手臂鏡頭")
             if r not in self.cams:

@@ -7,6 +7,7 @@ import ast
 import importlib
 import inspect
 import os
+import re
 import shutil
 import sys
 import time
@@ -34,7 +35,7 @@ def run(arm):
     print("做完了")                         # 會顯示在面板上
 '''
 
-MATLAB = '''"""用 MATLAB 程式 %(m)s 看照片找物體，一個一個夾到 TO。要先在「鏡頭」算好座標，最好也拍空桌面。"""
+MATLAB = '''"""用 MATLAB 程式 %(m)s 看照片找物體，一個一個夾到 TO。要先在「手動夾取」算好座標，最好也拍空桌面。"""
 NAME = "%(n)s (MATLAB)"
 TO = (380, 200)                             # 放到哪裡 X Y (mm)。改成 None 就放到 color 的放置點
 
@@ -66,7 +67,8 @@ class Task:
         self.py = file.lower().endswith(".py")
         try:
             if not self.py:
-                self.note = tr("路徑程式")
+                self.note = tr("路徑程式。直接在下面改，會自動存檔")
+                P.load(file)                    # 讀不了的話在這裡就會知道
                 return
             with open(file, encoding="utf-8-sig") as f:
                 text = f.read()
@@ -95,20 +97,23 @@ def listing():
 
 def bring(src, over=False):
     """把外面的檔案複製進 tasks，回傳任務檔。已經有同名的就丟 FileExistsError。"""
-    m = src.lower().endswith(".m")
-    if not m and not src.lower().endswith((".py", ".txt")):
+    m, name = src.lower().endswith(".m"), os.path.basename(src)
+    if not m and not src.lower().endswith((".py", ".txt", ".json")):
         raise ValueError(tr("任務要是 .py、.txt 或 .m 檔"))
     if m:
         matlab.check(src)
     elif Task(src).bad:
         raise ValueError(Task(src).bad)
-    to = os.path.join(FOLDER, os.path.basename(src))
+    j = name.lower().endswith(".json")          # 最早版本的路徑，轉成文字
+    to = os.path.join(FOLDER, name[:-5] + ".txt" if j else name)
     os.makedirs(FOLDER, exist_ok=True)
     if os.path.exists(to) and not os.path.samefile(src, to):
         if not over:
             raise FileExistsError(to)
         shutil.copy2(to, to + ".bak")
-    if not os.path.exists(to) or not os.path.samefile(src, to):
+    if j:
+        P.save(to, P.load(src))
+    elif not os.path.exists(to) or not os.path.samefile(src, to):
         shutil.copyfile(src, to)
     if m:
         n = os.path.splitext(os.path.basename(src))[0]
@@ -119,19 +124,41 @@ def bring(src, over=False):
     return to
 
 
-def new(name=""):
-    """開一個新的任務，還沒有步驟。"""
+def new(name="", path=False):
+    """開一個新的任務，還沒有步驟。path = 路徑程式，名稱就是檔名。"""
     os.makedirs(FOLDER, exist_ok=True)
-    n = 1
-    while os.path.exists(os.path.join(FOLDER, "task_%d.py" % n)):
+    kind, n = "path_%d.txt" if path else "task_%d.py", 1
+    while os.path.exists(os.path.join(FOLDER, kind % n)):
         n += 1
-    f = os.path.join(FOLDER, "task_%d.py" % n)
-    S.Plan(name or tr("新任務 %d") % n).save(f)
+    f = os.path.join(FOLDER, kind % n)
+    if path:
+        f = _named(name) if name else f
+        P.save(f, "HOME")
+    else:
+        S.Plan(name or tr("新任務 %d") % n).save(f)
+    return f
+
+
+def _named(name, old=""):
+    """路徑程式的名稱 -> 檔案。檔名不能用的字換成底線。"""
+    n = re.sub(r'[\\/:*?"<>|\x00-\x1f]', "_", name).strip(" .").lstrip("_.")
+    if not n:
+        raise ValueError(tr("這個名稱不能用"))
+    f = os.path.join(FOLDER, n + ".txt")
+    if os.path.exists(f) and not (old and os.path.samefile(f, old)):
+        raise ValueError(tr("已經有叫「%s」的任務，請換一個名稱") % n)
+    return f
+
+
+def rename(task, name):
+    """路徑程式改名，回傳新的檔案。"""
+    f = _named(name, task.file)
+    os.rename(task.file, f)
     return f
 
 
 def start(task, arm, only=None):
-    """執行任務。在背景呼叫。每次都重新讀檔，改完存檔再按執行就是新的。only = 只執行第幾行那一步。"""
+    """執行 .py 任務 (路徑程式在 path_box.py 執行)。在背景呼叫。每次都重新讀檔，改完存檔再按執行就是新的。only = 只執行第幾行那一步。"""
     if FOLDER not in sys.path:
         sys.path.append(FOLDER)                 # 任務可以 import 同資料夾的檔案
     for n, m in list(sys.modules.items()):      # 那些檔案也可能改過，所以要重新讀
@@ -139,9 +166,6 @@ def start(task, arm, only=None):
             del sys.modules[n]
     importlib.invalidate_caches()
     try:
-        if not task.py:
-            arm.run(P.load(task.file))
-            return
         with open(task.file, encoding="utf-8-sig") as f:
             t = ast.parse(f.read())
         if only:
@@ -305,7 +329,7 @@ class Arm:
         self._go(self._xy.move, [x, y], self._stop)
 
     def run(self, text):
-        """執行一段路徑程式 (和「路徑程式」那一頁同樣的寫法)。"""
+        """執行一段路徑程式 (PTP、LIN 那種寫法)。"""
         self._go(P.run, self._r, text, self._stop)
 
     def speed(self, percent):
@@ -350,7 +374,7 @@ class Arm:
             raise RuntimeError(tr("這裡沒有鏡頭可以用"))
         self._v.usable(*roles, pose=cal)
         if cal and not self._v.cal:
-            raise RuntimeError(tr("還沒算座標，請先在「鏡頭」做「算座標」"))
+            raise RuntimeError(tr("還沒算座標，請先在「任務」的「手動夾取」做「算座標」"))
         return self._v
 
     def photo(self, camera="out"):
@@ -400,7 +424,7 @@ class Arm:
             seen = [t for t in self.find(color, height) if t.tries < 2 and not any(t.near(s) for s in skip)]
             todo = [t for t in seen if to is not None or self.spot(t.color)]
             if len(todo) < len(seen) and not told:
-                told = tr("還沒設定放置點，所以不夾：%s。在「任務」的「找物體夾取」按「放置點」設定") % tr("、").join(sorted({t.color for t in seen if t not in todo}))
+                told = tr("還沒設定放置點，所以不夾：%s。在「任務」的「手動夾取」按「放置點」設定") % tr("、").join(sorted({t.color for t in seen if t not in todo}))
                 if not todo and not done:
                     raise RuntimeError(told)
                 self.say(told)

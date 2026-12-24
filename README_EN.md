@@ -45,12 +45,14 @@ It does not touch the arm and does not install the NI driver. Simulation does no
 - **RX / RY / RZ**: RX is gripper roll (= A5), RY is pitch: 90 down, 0 horizontal. The arm has only 5 axes, so RZ follows the direction of X and Y and can only be read
 - **Language**: the button to the right of "Connect" switches 中文 / English. The program restarts in simulation, so turn the motor off first. The choice is saved in `language.txt`; the camera and calibration programs follow it too
 - **Connect**: scans the cRIO, NI driver, both cameras and COM ports. Missing packages can be installed with a button. "Connect real" and "Use simulation" can be switched at any time; turn the motor off first. A changed cRIO IP is saved in `crio_ip.txt`. Neither the arm nor the cameras use COM ports
-- **Program**: type directly, see the syntax below. You can also move to a position and press "Record PTP / LIN" to add a line
-- **3D View**: "Preview" plays the path on screen only; the arm does not move. Blue is planned, yellow is the actual path; the "Planned path" and "Actual path" buttons under the view turn each on or off. The top-left shows the current position and speed. "Wireframe" draws lines only; "4 views" shows side, front, top and 3D together. "Cameras" draws what both cameras see and shows their images next to the view, simulated or real. Camera positions and focal lengths are in `CAMERAS` in `config.py` and **are estimates until measured**. The proportions follow Jakob Flierl's RM-501 simulator (LGPL-2.1). The shapes are approximate and **cannot be used to check for collisions**
+- **Tasks**: everything the arm should do is here. Select one and press "Run". Build it from steps with buttons, type a path program, or import Python or MATLAB; see "Building tasks" below
+- **3D View**: "Preview" plays the path program selected on the "Tasks" tab on screen only; the arm does not move. Blue is planned, yellow is the actual path. Press "Paths: on" to hide both, or "Planned path" / "Actual path" under the view to hide one. The top-left shows the current position and speed. "Wireframe" draws lines only; "4 views" shows side, front, top and 3D together. "Cameras" draws what both cameras see and shows their images next to the view, simulated or real. Camera positions and focal lengths are in `CAMERAS` in `config.py` and **are estimates until measured**. The proportions follow Jakob Flierl's RM-501 simulator (LGPL-2.1). The shapes are approximate and **cannot be used to check for collisions**
 - **Import 3D**: on the 3D View tab, load STL or OBJ (in mm; change "Scale" for other units). Click a model to select it, drag the colored arrows along X, Y, Z, or type numbers. Positions are remembered and files are kept in `models`. Export STEP or DWG to STL in Fusion first
 - **Drag arm**: drag the arrows to choose where the gripper should go; a blue wireframe appears first. The arm moves only when you press "Move here" or "Go in a line"
 
 ## Writing path programs
+
+On the "Tasks" tab press "New task" > "Path program" to start one, then just type; changes are saved automatically. You can also move the arm to a position and press "Record PTP / LIN" to add a line. `example_program.txt` is included as an example.
 
 The syntax is close to KUKA KRL. Press "Help" in the panel for the full list.
 
@@ -170,13 +172,17 @@ The panel only controls the arm; what to do comes from a "task". One file is one
 
 *With buttons (no programming)*
 
-1. Open the "Tasks" tab, press "New task" and give it a name
+1. On the "Tasks" tab press "New task" > "Add steps with buttons" and give it a name
 2. Fixed positions: move the fingertip to the object with the buttons on the left and press "Pick here"; move to the target and press "Put here". When it runs, the arm first goes 8 cm above the position and then straight down. **Fixed positions do not avoid things in the way**; add a "Move here" step in between to go around them
 3. With the camera: press "Find and pick" and choose the colour, where to place it and how many
 4. You can also add "Move here", "Wait" and "Go home". ▲▼ changes the order, "Change" edits the numbers, "Run this step" tries one step, and the button on the right sets how often it repeats
 5. Press "Run". It asks before moving, and "Stop" stops it at any time. Steps that cannot be reached turn red with the reason
 
 Steps that do not move the arm, such as "Look only", run with the motor off.
+
+*Typing a path program*
+
+Press "New task" > "Path program" and type commands such as `PTP` and `LIN` below. See "Writing path programs" above.
 
 *Importing a program*
 
@@ -195,7 +201,7 @@ def run(arm):
 ```
 
 - **Moving**: `arm.grab` `arm.put` `arm.move` `arm.line` `arm.joints` `arm.home` `arm.close` `arm.open` `arm.table` `arm.speed` `arm.wait`
-- **Cameras**: `arm.collect` (picks them all) `arm.see` `arm.find` `arm.check` `arm.pick` `arm.spot`; calculate the coordinates on the "Cameras" tab first
+- **Cameras**: `arm.collect` (picks them all) `arm.see` `arm.find` `arm.check` `arm.pick` `arm.spot`; calculate the coordinates under "Manual pick" first
 - **Using another vision program**: `arm.photo()` gives you the picture; turn your pixel result into arm coordinates with `arm.to_table`, then hand it to `arm.pick` with `arm.item`. The grip and the path are planned as usual:
 
 ```python
@@ -309,16 +315,16 @@ Turns points in the picture into arm X, Y, Z. The outside camera (eye-to-hand) f
 
 **Seeing the real cameras**: press "Connect cameras" on the "Cameras" tab. This works in simulation too, with the motors off. The arm is simulated then, so the program does not know where the real arm is: you can only watch and find objects with the outside camera. To calculate coordinates or measure with the arm camera, press "Connect" to connect the real arm first
 
-**The "Cameras" tab** is only about the cameras:
+**The "Cameras" tab** is only for the lens calibration: press "Connect cameras" to see the pictures and "Lens cal" if a lens is not calibrated yet; both cameras need it. "Install packages" appears only when the PC is missing the image packages
 
-1. **Prepare**: zero or auto-calibrate the arm first. Press "Connect cameras". If a lens is not calibrated yet, press "Lens cal"; both cameras need it
-2. **Coords**: lay the board flat on the table, 35 ~ 48 cm in front of the arm and in view of the outside camera, then do not move it. Press "Auto shoot"; the arm takes photos from 14 poses. Then press "Calculate". You can also move the arm yourself and press "Shoot here" at each pose, at least 8 photos
+**"Manual pick" on the "Tasks" tab** ("Run" at the bottom does the same as "Pick it up"):
 
-**"Find & pick" on the "Tasks" tab** ("Run" at the bottom does the same as "Pick it up"):
+1. **Prepare**: zero or auto-calibrate the arm first
+2. **Coords**: a camera only knows where something is in the picture; the coordinates turn that into the arm's X and Y in mm. Lay the board flat on the table, 35 ~ 48 cm in front of the arm and in view of the outside camera, then do not move it. Press "Auto shoot"; the arm takes photos from 14 poses. Then press "Calculate". You can also move the arm yourself and press "Shoot here" at each pose, at least 8 photos. No need to repeat it unless a camera was moved
 
 3. **Find**: enter the object height, press "Empty table", put the objects down, press "Find objects". Click the left picture to choose another object. Partly visible objects do not count. If the object moves, press "Track", wait until it stops, then press "Stop tracking"
 4. **Confirm**: press "Check with arm cam". The arm camera moves over, measures again and shows the difference between the two cameras in mm. The blue boxes in the picture show where the two fingers go; "Next grip" switches to another way. 
-5. **Pick**: once an object is found, the program works out the whole path: from where the arm is now to just in front of the object, straight in, grip, straight back. If going directly would hit the table or something nearby, it lifts first. The path is the blue line in "3D View". Press "Pick it up" to run it (it asks before moving); "Move near" only goes to the front of the object, "Add to program" writes the whole path into the program. **The program cannot see or avoid things outside the camera picture; look before it moves**
+5. **Pick**: once an object is found, the program works out the whole path: from where the arm is now to just in front of the object, straight in, grip, straight back. If going directly would hit the table or something nearby, it lifts first. The path is the blue line in "3D View". Press "Pick it up" to run it (it asks before moving); "Move near" only goes to the front of the object, "Add to program" writes the whole path into the selected path program, or a new one if none is selected. **The program cannot see or avoid things outside the camera picture; look before it moves**
 
 Set where objects go under "Drop spots". For a colour without a drop spot the arm stays there holding the object: move it to where it should go and press "FALSE open" before picking the next one
 

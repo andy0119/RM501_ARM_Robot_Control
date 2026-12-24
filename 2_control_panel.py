@@ -5,11 +5,9 @@ from rm501 import lang
 from rm501.lang import tr
 import os
 import random
-import re
 import subprocess
 import sys
 import threading
-import time
 import tkinter as tk
 from math import hypot, isfinite
 from tkinter import filedialog, messagebox
@@ -51,10 +49,10 @@ class Pendant:
     def __init__(self, root, robot, sim):
         self.root, self.r, self.sim, self.xy = root, robot, sim, robot.xy
         self.busy = self.jogging = False
-        self.result = self.step_now = self.shown = self.memo = self.next = None
+        self.result = self.step_now = self.memo = self.next = None
         self.note = self.homing_done = ""
-        self.scale, self.at_tasks = 1.0, False      # 任務自己要放慢多少、現在是不是在「任務」那一頁
-        self.halt, self.homed, self.seen, self.calc, self.due = threading.Event(), False, None, None, 0.0
+        self.scale = 1.0                            # 任務自己要放慢多少
+        self.halt, self.homed = threading.Event(), False
         self.midway = False         # 自動校正停在半路：角度還是可信的，可以從這裡接著校正
         self.split = robot.xy is None               # 手臂和底板是兩份 FPGA 檔
         root.title(tr("RM-501 教導器") + (tr("  [模擬]") if sim else ""))
@@ -67,6 +65,9 @@ class Pendant:
         self.program_card(mid)
         self.bar = tk.Label(root, textvariable=self.msg, bg=CARD, fg=TXT, font=(F, 11), anchor="w", padx=12, pady=5)
         self.bar.pack(fill="x", padx=10, pady=8)
+        ready = self.msg.get()
+        self.show_tab(tr("任務"))
+        self.msg.set(self.msg.get() or ready)       # 換頁會清掉訊息，要放回來
         root.bind("<Escape>", lambda e: self.kill())
         root.bind("<FocusOut>", lambda e: self.jog_end())
         root.bind_all("<ButtonRelease-1>", lambda e: self.jog_end(), add="+")
@@ -231,7 +232,7 @@ class Pendant:
         h = tk.Frame(o, bg=CARD)
         h.pack(fill="x", pady=(0, 4))
         self.tab = {}
-        for n in (tr("路徑程式"), tr("任務"), tr("3D 軌跡"), tr("鏡頭")):
+        for n in (tr("任務"), tr("3D 軌跡"), tr("鏡頭")):
             self.tab[n] = [self.btn(h, n, lambda n=n: self.show_tab(n), width=7, pady=2), tk.Frame(o, bg=CARD)]
             self.tab[n][0].pack(side="left", padx=2)
         r = self.runbar = tk.Frame(o, bg=CARD)
@@ -240,58 +241,17 @@ class Pendant:
         self.btn(r, tr("⌂ 回原點"), self.home, KEY, 14).pack(side="left", padx=2, ipady=3, ipadx=6)
         self.btn(r, tr("自動校正"), self.auto_home, KEY, 14).pack(side="left", padx=2, ipady=3, ipadx=6)
         self.btn(r, tr("■ 中止"), self.halt_path, AMBER, 14).pack(side="left", fill="x", expand=True, padx=2, ipady=3)
-        for t, f in ((tr("說明"), self.help), (tr("存檔"), self.save), (tr("開啟檔案"), self.load)):
-            self.btn(h, t, f, KEY, 10, pady=3).pack(side="right", padx=2, ipadx=6)
+        self.btn(h, tr("說明"), self.help, KEY, 10, pady=3).pack(side="right", padx=2, ipadx=6)
         self.view_tab(self.tab[tr("3D 軌跡")][1])
         self.vision = VisionTab(self, self.tab[tr("鏡頭")][1])
         self.tasks = TaskTab(self, self.tab[tr("任務")][1])
-        c = self.tab[tr("路徑程式")][1]
-        t = tk.Frame(c, bg=BG)
-        t.pack(fill="both", expand=True, pady=4)
-        mono = ("Consolas", 13)
-        self.num = tk.Text(t, width=4, height=14, bg=CARD, fg=DIM, relief="flat", font=mono, state="disabled", takefocus=0, padx=4, pady=4, cursor="arrow")
-        self.num.pack(side="left", fill="y")
-        bar = tk.Scrollbar(t)
-        bar.pack(side="right", fill="y")
-        self.ed = tk.Text(t, width=46, height=14, bg=BG, fg=TXT, insertbackground="white", insertwidth=3, relief="flat", font=mono, undo=True,
-                          wrap="none", padx=6, pady=4, selectbackground="#3d5a73")
-        self.ed.pack(side="left", fill="both", expand=True)
-
-        def moved(lo, hi):
-            bar.set(lo, hi)
-            self.num.yview_moveto(lo)
-        self.ed.configure(yscrollcommand=moved)
-        bar.configure(command=self.ed.yview)
-        self.num.bind("<MouseWheel>", lambda e: "break")
-        self.ed.bind("<Tab>", lambda e: (self.ed.insert("insert", "  "), "break")[1])
-        self.ed.bind("<Return>", self.newline)
-        for g, k in (("cur", dict(background="#262e36")), ("cmd", dict(foreground="#ffa95c")), ("key", dict(foreground="#7cc4ff")), ("log", dict(foreground="#d59bff")),
-                     ("rem", dict(foreground="#7d8b98")), ("bad", dict(background="#5c2529")), ("now", dict(background="#8a4a17"))):
-            self.ed.tag_configure(g, **k)
-        self.ed.tag_raise("sel")
-        self.info = tk.Label(c, text="", bg=CARD, fg=DIM, font=(F, 10), anchor="w", justify="left", height=2, wraplength=560)
-        self.info.pack(fill="x")
-        g = tk.Frame(c, bg=CARD)
-        g.pack(fill="x", pady=4)
-        B = ((tr("記錄位置 PTP"), lambda: self.teach(False), GREEN), (tr("記錄位置 LIN"), lambda: self.teach(True), GREEN),
-             (tr("回原點 HOME"), lambda: self.insert("HOME"), KEY), (tr("移到此行"), self.goto, KEY),
-             (tr("PTP 關節"), lambda: self.insert("PTP A1 0, A2 -30, A3 -60, A4 -60, A5 0"), KEY), (tr("PTP 座標"), lambda: self.insert("PTP X 320, Y 0, Z 100"), KEY),
-             (tr("LIN 直線"), lambda: self.insert("LIN X 320, Y 0, Z 50, V 30"), KEY), (tr("CONT 圓滑"), self.toggle_cont, KEY), (tr("等待"), lambda: self.insert("WAIT 1"), KEY),
-             ("GRIP TRUE", lambda: self.insert("GRIP TRUE"), KEY), ("GRIP FALSE", lambda: self.insert("GRIP FALSE"), KEY), 
-             (tr("底板移動"), lambda: self.insert("TABLE X 0, Y 0"), KEY), (tr("點位 P1"), lambda: self.insert("P1 = {X 320, Y 0, Z 100}"), KEY),
-             (tr("BASE 座標系"), lambda: self.insert("BASE = {X 300, Y 0, Z 0, A 0}"), KEY), (tr("TOOL 工具"), lambda: self.insert("TOOL = {Z 0}"), KEY),
-             (tr("FOR 幾次"), lambda: self.insert("FOR I = 1 TO 3\n  \nENDFOR"), KEY), (tr("LOOP 一直重複"), lambda: self.insert("LOOP\n  \nENDLOOP"), KEY), (tr("IF 判斷"), lambda: self.insert("IF I == 2 THEN\n  \nELSE\n  \nENDIF"), KEY),
-             (tr("副程式"), lambda: self.insert("DEF PICK()\n  \nEND"), KEY))
-        for k, (t, f, col) in enumerate(B):
-            self.btn(g, t, f, col, 10).grid(row=k // 5, column=k % 5, padx=2, pady=1, sticky="ew", ipady=1)
-        for k in range(5):
-            g.columnconfigure(k, weight=1, uniform="b")
-        self.show_tab(tr("路徑程式"))
 
     def view_tab(self, c):
         h = tk.Frame(c, bg=CARD)
         h.pack(fill="x", pady=2)
         self.btn(h, tr("預演路徑"), self.preview_path, GREEN, 10, pady=2).pack(side="left", padx=2)
+        self.lines = self.btn(h, "", self.toggle_lines, size=10, pady=2)
+        self.lines.pack(side="left", padx=2, ipadx=4)
         self.btn(h, tr("清除軌跡"), self.clear_trail, size=10, pady=2).pack(side="left", padx=2)
         self.camb = self.btn(h, tr("鏡頭"), self.toggle_cams, AMBER, 10, pady=2)
         self.camb.pack(side="right", padx=1, ipadx=4)
@@ -337,9 +297,9 @@ class Pendant:
         h.pack(fill="x", pady=(2, 0))
         self.pathb = {}
         for k, n in (("show_plan", tr("預定路徑")), ("show_trail", tr("實際路徑"))):     # 點一下開關，暗掉 = 不顯示
-            self.pathb[k] = self.btn(h, tr("● ") + n, lambda k=k: self.toggle_path(k), size=10, pady=1)
-            self.pathb[k].configure(fg=PATH_COL[k], activeforeground=PATH_COL[k])
+            self.pathb[k] = self.btn(h, tr("● ") + n, lambda k=k: self.show_lines(not getattr(View, k), k), size=10, pady=1)
             self.pathb[k].pack(side="left", padx=2)
+        self.show_lines()
         tk.Label(h, text=tr("拖空白處旋轉、滾輪縮放　｜　外形為示意，不能判斷碰撞"), bg=CARD, fg=DIM, font=(F, 9)).pack(side="left", padx=6)
         self.frames = []
         self.view.on_drag = self.dragged
@@ -453,12 +413,20 @@ class Pendant:
         self.view.trail.clear()
         self.view.draw()
 
-    def toggle_path(self, k):
+    def toggle_lines(self):
+        """要不要有軌跡：兩條線一起開關。"""
+        self.show_lines(not (View.show_plan or View.show_trail), *PATH_COL)
+
+    def show_lines(self, on=True, *which):
         """顯示或隱藏預定、實際路徑。隱藏時仍會記錄，再打開就看得到。"""
-        on = not getattr(self.view, k)
-        setattr(self.view, k, on)
-        c = PATH_COL[k] if on else DIM
-        self.pathb[k].configure(text=(tr("● ") if on else tr("○ ")) + self.pathb[k]["text"][2:], bg=KEY if on else BG, fg=c, activeforeground=c)
+        for k in which:
+            setattr(View, k, on)
+        for k, b in self.pathb.items():
+            on = getattr(View, k)
+            c = PATH_COL[k] if on else DIM
+            b.configure(text=(tr("● ") if on else tr("○ ")) + b["text"][2:], bg=KEY if on else BG, fg=c, activeforeground=c)
+        on = View.show_plan or View.show_trail
+        self.lines.configure(text=tr("軌跡：開") if on else tr("軌跡：關"), bg=ON if on else KEY)
         self.view.draw()
 
     def toggle_cams(self):
@@ -537,8 +505,7 @@ class Pendant:
             f.pack(fill="both", expand=True) if k == n else f.pack_forget()
         if n == tr("鏡頭"):
             self.try_(self.vision.open)
-        self.at_tasks = n == tr("任務")
-        if self.at_tasks:
+        if n == tr("任務"):
             self.try_(self.tasks.open)
 
     def base_pos(self):
@@ -550,8 +517,7 @@ class Pendant:
     def preview_path(self):
         """只在畫面上演一次，手臂不動。"""
         def do():
-            q, base = self.start()
-            steps = P.check(self.text(), q, base)
+            q, base, steps = self.tasks.path.steps()
             self.view.set_plan(steps, q, base)
             self.frames = plan_frames(steps, q, base)
             self.show_tab(tr("3D 軌跡"))
@@ -907,8 +873,9 @@ class Pendant:
             self.link = Links(self)
 
     def change(self, robot, sim):
-        """換成另一個手臂 (真機或模擬)，重建畫面，程式內容保留。"""
-        text = self.text()
+        """換成另一個手臂 (真機或模擬)，重建畫面。選到的任務會記得。"""
+        self.tasks.path.save()
+        pick = self.tasks.now().file if self.tasks.box.curselection() else None
         self.close_cams()
         self.vision.release()
         self.alive = False
@@ -916,7 +883,7 @@ class Pendant:
         for w in self.root.winfo_children():
             w.destroy()
         p = Pendant(self.root, robot, sim)
-        p.ed.insert("1.0", text)
+        p.tasks.scan(pick)
         return p
 
     # ---------- 底板 ----------
@@ -1040,164 +1007,14 @@ class Pendant:
         self.say(tr("手臂模式。請對準標記後點上方的「原點」歸零") + (tr("。請關掉底板的 S2、S4，不然底板會慢慢飄") if self.memo else ""))
 
     # ---------- 路徑 ----------
-    def text(self):
-        return self.ed.get("1.0", "end-1c")
-
     def start(self):
         """程式從哪裡開始算：手臂和底板現在的位置。"""
         return (self.r.fb if isinstance(self.r, NoArm) else self.r.command()), self.base_pos()
 
-    def cur_line(self):
-        return int(self.ed.index("insert").split(".")[0])
-
-    def newline(self, e):
-        """換行時保持縮排。"""
-        row = self.ed.get("insert linestart", "insert")
-        pad = row[:len(row) - len(row.lstrip())]
-        if re.match(r"(?i)\s*(FOR|LOOP|WHILE|IF|ELSE|DEF)\b", row):
-            pad += "  "
-        self.ed.insert("insert", "\n" + pad)
-        self.ed.see("insert")
-        return "break"
-
-    def insert(self, t):
-        """插在游標下一行；游標在空行就直接填入。縮排跟著目前這一行。"""
-        if self.busy:
-            self.say(tr("移動中不能修改程式"), AMBER)
-            return
-        n = self.cur_line()
-        row = self.ed.get("%d.0" % n, "%d.end" % n)
-        pad = row[:len(row) - len(row.lstrip())]
-        self.ed.edit_separator()                    # 復原 (Ctrl+Z) 一次只退一步
-        if row.strip():
-            pad += "  " if re.match(r"(?i)\s*(FOR|LOOP|WHILE|IF|ELSE|DEF)\b", row) else ""
-            self.ed.insert("%d.end" % n, "\n")
-            n += 1
-        else:
-            self.ed.delete("%d.0" % n, "%d.end" % n)
-        rows = [pad + x for x in t.split("\n")]
-        self.ed.insert("%d.0" % n, "\n".join(rows))
-        self.ed.edit_separator()
-        blank = [i for i, x in enumerate(rows) if not x.strip()]
-        self.ed.mark_set("insert", "%d.end" % (n + (blank[0] if blank else len(rows) - 1)))
-        self.ed.see("insert")
-        self.ed.focus_set()
-
-    def toggle_cont(self):
-        """在游標那一行加上或拿掉 CONT。"""
-        if self.busy:
-            return
-        n = self.cur_line()
-        row = self.ed.get("%d.0" % n, "%d.end" % n)
-        m = re.match(r"([^;#]*?)(\s*)([;#].*)?$", row)
-        code, gap, rem = m.group(1), m.group(2), m.group(3) or ""
-        if not re.match(r"(?i)\s*(PTP|LIN|HOME)", code):
-            self.say(tr("請把游標放在 PTP 或 LIN 那一行"), AMBER)
-            return
-        new = re.sub(r"(?i)[,\s]+(CONT|C_DIS|C_PTP)(\s+[\d.]+)?$", "", code)
-        new = new if new != code else code + " CONT"
-        self.ed.edit_separator()
-        self.ed.replace("%d.0" % n, "%d.end" % n, new + (gap or " ") * bool(rem) + rem)
-        self.ed.edit_separator()
-
-    def teach(self, lin):
-        """把手臂目前的位置寫成一行。LIN 會換算成那一行當時的 BASE 和 TOOL。"""
-        def do():
-            if isinstance(self.r, NoArm):
-                raise RuntimeError(tr("底板模式下不能記錄手臂位置"))
-            q = list(self.r.fb)
-            self.insert(P.tip_text(q, *P.frame_at(self.text(), self.cur_line(), q)) if lin else P.ptp_text(q))
-        self.try_(do)
-
-    def update_editor(self):
-        """行號、上色，並即時檢查程式、顯示游標那一行的結果。"""
-        t, n = self.text(), self.cur_line()
-        if (t, n) == self.seen:
-            if self.calc is None:
-                self.explain()
-            return
-        new_text = self.seen is None or self.seen[0] != t
-        self.seen = (t, n)
-        self.ed.tag_remove("cur", "1.0", "end")
-        self.ed.tag_add("cur", "%d.0" % n, "%d.0" % (n + 1))
-        if new_text:
-            rows = t.split("\n")
-            self.num.configure(state="normal")
-            self.num.delete("1.0", "end")
-            self.num.insert("1.0", "\n".join("%3d" % (i + 1) for i in range(len(rows))))
-            self.num.configure(state="disabled")
-            self.num.yview_moveto(self.ed.yview()[0])
-            for g in ("cmd", "key", "log", "rem", "bad"):
-                self.ed.tag_remove(g, "1.0", "end")
-            for i, r in enumerate(rows, 1):
-                k = re.search(r";|；|#|//", r)
-                code = r[:k.start()] if k else r
-                for g, rx in (("cmd", r"\b(PTP|LIN|PTP_REL|LIN_REL|HOME|TABLE|GRIP|WAIT|CONT|C_DIS|C_PTP|TRUE|FALSE|OFF)\b"), ("key", r"(?<!\w)(A[1-5](?!\d)|R[XYZ](?!\w)|[XYZPV](?![A-Za-z_]))"),
-                              ("log", r"\b(FOR|TO|STEP|ENDFOR|LOOP|ENDLOOP|WHILE|ENDWHILE|IF|THEN|ELSE|ENDIF|DEF|END|AND|OR|NOT|BASE|TOOL)\b")):
-                    for m in re.finditer(rx, code, re.I):
-                        self.ed.tag_add(g, "%d.%d" % (i, m.start()), "%d.%d" % (i, m.end()))
-                if k:
-                    self.ed.tag_add("rem", "%d.%d" % (i, k.start()), "%d.end" % i)
-            self.calc = None
-            self.due = time.monotonic() + .4        # 停止打字後才檢查，長程式才不會卡
-        self.explain()
-
-    def explain(self):
-        """檢查程式 (同樣的內容只算一次)，並說明游標那一行走完的位置。"""
-        t, n = self.seen
-        if not t.strip():
-            self.info.configure(text=tr("直接打字，第一行寫 HOME，接著例如 PTP X 320, Y 0, Z 100 或 LIN Z 50, V 30\n按「說明」看全部寫法"), fg=DIM)
-            return
-        if self.calc is None:
-            if time.monotonic() < self.due:
-                return
-            self.ed.tag_remove("bad", "1.0", "end")
-            try:
-                self.calc = P.check(t, *self.start())
-            except P.PathError as e:
-                self.calc = e
-                if e.line:
-                    self.ed.tag_add("bad", "%d.0" % e.line, "%d.0" % (e.line + 1))
-        if isinstance(self.calc, Exception):
-            self.info.configure(text=str(self.calc), fg="#ff8f8f")
-            return
-        here = [s for s in self.calc if s["line"] == n]
-        acts = sum(s["type"] != "set" for s in self.calc)
-        msg = tr("檢查通過，共 %d 個動作") % acts
-        if here:
-            s = here[0]
-            x, y, z, p = fk(s["end"], s["tool"])
-            x, y, z = P.to_base(x, y, z, s["base"])
-            more = tr("　(這行會執行 %d 次，顯示第 1 次)") % len(here) if len(here) > 1 else ""
-            fr = tr("　[BASE/TOOL 座標]") if any(s["base"]) or s["tool"] else ""
-            msg = tr("第 %d 行結束時　A1~A5: %s%s\nX %.0f  Y %.0f  Z %.0f  RX %.0f  RY %.0f%s　底板 %.0f, %.0f") % (
-                (n, "  ".join("%.1f" % v for v in s["end"]), more, x * 1000, y * 1000, z * 1000, s["end"][4], -p + 0.0, fr) + tuple(s["end_xy"]))
-        self.info.configure(text=msg, fg="#5fd38d")
-
-    def save(self):
-        n = filedialog.asksaveasfilename(defaultextension=".txt", filetypes=[(tr("路徑程式"), "*.txt")])
-        if n:
-            self.try_(lambda: (P.save(n, self.text()), self.ed.edit_modified(False), self.say(tr("已存檔"))))
-
-    def load(self):
-        if self.busy:
-            self.say(tr("移動中不能修改程式"), AMBER)
-            return
-        if self.ed.edit_modified() and self.text().strip() and not messagebox.askyesno(tr("開啟檔案"), tr("目前的程式還沒存檔，要蓋掉嗎？")):
-            return
-        n = filedialog.askopenfilename(filetypes=[(tr("路徑程式"), "*.txt *.json")])
-
-        def do():
-            t = P.load(n)
-            self.ed.delete("1.0", "end")
-            self.ed.insert("1.0", t)
-            self.ed.edit_modified(False)
-        if n:
-            self.try_(do)
-
     def help(self):
         w = tk.Toplevel(self.root, bg=BG)
-        w.title(tr("任務的寫法") if self.at_tasks else tr("路徑程式的寫法"))
+        path = self.tasks.path.task                 # 選的是路徑程式就說明路徑程式的寫法
+        w.title(tr("路徑程式的寫法") if path else tr("任務的寫法"))
         h = tk.Frame(w, bg=BG)
         h.pack(fill="x", padx=14, pady=(10, 0))
         self.btn(h, tr("開啟完整說明書"), self.manual, KEY, 11, pady=2).pack(side="left")
@@ -1206,7 +1023,7 @@ class Pendant:
         t.configure(yscrollcommand=b.set)
         b.pack(side="right", fill="y")
         t.pack(fill="both", expand=True)
-        t.insert("1.0", task_help() if self.at_tasks else P.help_text() + tr("\n\n【可用範圍 (度)】\n") + "\n".join("A%d  %g ~ %g" % (i + 1, C.QMIN[i], C.QMAX[i]) for i in range(5)))
+        t.insert("1.0", P.help_text() + tr("\n\n【可用範圍 (度)】\n") + "\n".join("A%d  %g ~ %g" % (i + 1, C.QMIN[i], C.QMAX[i]) for i in range(5)) if path else task_help())
         t.configure(state="disabled")
         w.bind("<Escape>", lambda e: (self.kill(), w.destroy()))        # Esc 在哪個視窗都是停止
 
@@ -1221,44 +1038,9 @@ class Pendant:
         except OSError as e:
             self.say(str(e), AMBER)
 
-    def goto(self):
-        """直接移到游標那一行的終點，走關節路徑。"""
-        def do():
-            self.idle()
-            n = self.cur_line()
-            here = [s for s in P.check(self.text(), *self.start()) if s["line"] == n]
-            if not here or here[0]["type"] not in ("move", "lin", "xy"):
-                raise ValueError(tr("請把游標放在 PTP、LIN、HOME 或 TABLE 那一行"))
-            if here[0]["type"] == "xy":
-                self.move_xy(here[0]["xy"])
-            elif self.sure():
-                self.move(here[0]["q"])
-        self.try_(do)
-
-    def loops(self):
-        return re.search(r"(?mi)^\s*LOOP\b", self.text()) is not None
-
     def run_path(self):
-        if self.at_tasks:                       # 在「任務」那一頁，執行的是選到的任務
-            self.try_(self.tasks.go)
-            return
-
-        def prep():
-            self.idle()
-            if not self.r.enabled:
-                raise ValueError(self.r.fault or tr("請先按上方的「馬達」開啟"))
-            q, base = self.start()
-            return q, base, P.check(self.text(), q, base)
-        got = self.try_(prep)
-        if got and self.sure() and messagebox.askyesno(tr("執行路徑"), tr("%s共 %d 個動作，速度 %d%%。\n手臂周圍淨空，手在急停上？") % (
-                tr("會一直重複，按「中止」才停。一圈") if self.loops() else "", sum(s["type"] != "set" for s in got[2]), self.pct)):
-            q, base, steps = got
-            text = self.text()
-            self.frames = []
-            self.view.set_plan(steps, q, base)
-            self.view.trail.clear()
-            self.ed.configure(state="disabled")         # 執行中不能改，畫面標示的行才會對
-            self.work(tr("執行路徑中"), lambda: P.run(self.r, text, self.halt, lambda i, k: setattr(self, "step_now", i)), tr("路徑完成"))
+        """「執行」：做「任務」那一頁現在選的事。"""
+        self.try_(self.tasks.go)
 
     def halt_path(self):
         self.halt.set()
@@ -1277,16 +1059,6 @@ class Pendant:
 
     def refresh(self):
         r, arm = self.r, not isinstance(self.r, NoArm)
-        if self.step_now != self.shown:
-            self.shown = self.step_now
-            self.ed.tag_remove("now", "1.0", "end")
-            if self.shown is not None:
-                self.ed.tag_add("now", "%d.0" % self.shown, "%d.0" % (self.shown + 1))
-                self.ed.see("%d.0" % self.shown)
-        if not self.busy and self.ed["state"] == "disabled":
-            self.ed.configure(state="normal")
-        if not self.busy and not self.jogging:
-            self.update_editor()
         for a in (True, False):
             self.gripb[a].configure(bg=ON if arm and r.grip is a else KEY)
         tip = [v * 1000 for v in fk(r.fb)[:3]]
@@ -1351,8 +1123,8 @@ class Pendant:
         if self.r.enabled or self.busy:
             self.say(tr("請先停止移動，並按上方的「馬達」關閉"), AMBER)
             return
-        ask = ("程式會重新開啟並切換成中文，回到模擬模式。沒存檔的路徑程式會不見。繼續？" if new == "zh" else
-               "The program will restart in English and return to simulation. Unsaved path programs will be lost. Continue?")
+        ask = ("程式會重新開啟並切換成中文，回到模擬模式。繼續？" if new == "zh" else
+               "The program will restart in English and return to simulation. Continue?")
         if not messagebox.askyesno(lang.NAMES[new], ask):
             return
         lang.save(new)
@@ -1362,6 +1134,7 @@ class Pendant:
     def quit(self):
         if self.r.enabled and not messagebox.askyesno(tr("關閉"), tr("關閉後馬達會斷電，手臂可能下墜。確定？")):
             return
+        self.try_(self.tasks.path.save)
         self.close_cams()
         self.vision.release()
         self.alive = False

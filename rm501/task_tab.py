@@ -1,4 +1,5 @@
-"""面板的「任務」分頁：選擇、匯入、執行任務，和「找物體夾取」。步驟清單在 step_box.py，任務的寫法在 task.py，找物體在 vision_tab.py。"""
+"""面板的「任務」分頁：選擇、匯入、執行任務，和「手動夾取」。
+   步驟清單在 step_box.py，路徑程式在 path_box.py，任務的寫法在 task.py，算座標和找物體在 vision_tab.py。"""
 from .lang import tr
 import os
 import subprocess
@@ -6,9 +7,9 @@ import sys
 import time
 import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog
-from . import path as P
 from . import steps as S
 from . import task as K
+from .path_box import PathBox
 from .step_box import StepBox
 
 BG, CARD, KEY, ON, GREEN, TXT, DIM, AMBER, BAD = "#1c2127", "#272e36", "#3a4550", "#e8812a", "#2e9e5b", "#eef2f5", "#93a1ae", "#e0a526", "#ff8f8f"
@@ -21,7 +22,7 @@ class TaskTab:
         t = tk.Frame(box, bg=CARD)
         t.pack(fill="x", pady=(4, 0))
         self.pages = []
-        for k, n in enumerate((tr("任務清單"), tr("找物體夾取"))):
+        for k, n in enumerate((tr("任務清單"), tr("手動夾取"))):
             b = panel.btn(t, n, lambda k=k: panel.try_(lambda: self.turn(k)), KEY, 11, pady=2)
             b.pack(side="left", padx=2, ipadx=10)
             self.pages.append((b, tk.Frame(box, bg=CARD)))
@@ -29,7 +30,7 @@ class TaskTab:
         box = self.pages[0][1]
         t = tk.Frame(box, bg=CARD)
         t.pack(fill="x", pady=4)
-        for n, f, c in ((tr("新任務"), self.new, GREEN), (tr("匯入"), self.bring, KEY), (tr("改名"), self.rename, KEY), (tr("刪除任務"), self.remove, "#8a3a3a"), (tr("程式碼"), self.edit, KEY),
+        for n, f, c in ((tr("新任務"), self.ask_new, GREEN), (tr("匯入"), self.bring, KEY), (tr("改名"), self.rename, KEY), (tr("刪除任務"), self.remove, "#8a3a3a"), (tr("程式碼"), self.edit, KEY),
                         (tr("開啟資料夾"), self.folder, KEY), (tr("重新整理"), self.scan, KEY)):
             panel.btn(t, n, lambda f=f: panel.try_(f), c, 10, pady=2).pack(side="left", padx=2, ipadx=6)
         b = tk.Frame(box, bg=CARD)
@@ -44,14 +45,13 @@ class TaskTab:
         self.box.bind("<Delete>", lambda e: panel.try_(self.remove))
         self.note = tk.Label(box, text="", bg=CARD, fg=DIM, font=(F, 10), anchor="nw", justify="left", wraplength=580, height=2)
         self.note.pack(fill="x", pady=(4, 0))
-        self.steps = StepBox(self, box)
+        self.list, self.write = tk.Frame(box, bg=CARD), tk.Frame(box, bg=CARD)      # 選到哪一種任務就顯示哪一塊
+        self.steps, self.path = StepBox(self, self.list), PathBox(self, self.write)
         self.log = tk.Text(box, height=5, width=40, bg=BG, fg=TXT, relief="flat", font=(F, 10), state="disabled", wrap="word", padx=6, pady=4)
-        self.log.pack(fill="x", pady=(4, 0))
-
         self.turn(0)
 
     def turn(self, k):
-        """換小分頁：0 任務清單，1 找物體夾取。"""
+        """換小分頁：0 任務清單，1 手動夾取。"""
         self.picking = k == 1
         for i, (b, f) in enumerate(self.pages):
             b.configure(bg=ON if i == k else KEY)
@@ -68,6 +68,7 @@ class TaskTab:
     # ---------- 檔案 ----------
     def scan(self, pick=None, step=None):
         """重新列出任務。pick = 要選哪一個檔案，step = 要選第幾步。"""
+        self.path.save()                        # 剛打的字先存，才不會用舊的
         pick = pick or (self.now().file if self.box.curselection() else None)
         self.items = K.listing()
         self.box.delete(0, "end")
@@ -91,10 +92,19 @@ class TaskTab:
     def show(self, step=None):
         t = self.now() if self.box.curselection() else None
         self.note.configure(text=(t.bad or t.note) if t else tr("還沒有任務。按「新任務」自己加步驟，或按「匯入」選一個 .py、.txt 或 .m 檔"), fg=BAD if t and t.bad else DIM)
-        self.steps.show(t, step)
+        path = t if t and not t.py and not t.bad else None
+        self.path.show(path)
+        self.steps.show(None if path else t, step)
+        for f in (self.list, self.write, self.log):
+            f.pack_forget()
+        if path:
+            self.write.pack(fill="both", expand=True)
+        else:
+            self.log.pack(side="bottom", fill="x", pady=(4, 0))
+            self.list.pack(fill="both", expand=True)
 
     def bring(self):
-        n = filedialog.askopenfilename(filetypes=[(tr("任務"), "*.py *.txt *.m")])
+        n = filedialog.askopenfilename(filetypes=[(tr("任務"), "*.py *.txt *.m *.json")])
         if not n:
             return
         try:
@@ -106,29 +116,50 @@ class TaskTab:
         self.scan(to)
         self.p.say(tr("已匯入。按下面的「執行」開始"))
 
-    def new(self):
+    def ask_new(self):
+        self.p.idle()
+        m = tk.Menu(self.box, tearoff=0, bg=KEY, fg="white", activebackground=ON, font=(F, 12))
+        for n, path in ((tr("用按鈕加步驟"), False), (tr("路徑程式 (打字：PTP、LIN…)"), True)):
+            m.add_command(label=n, command=lambda path=path: self.p.try_(lambda: self.new(path)))
+        m.tk_popup(self.p.root.winfo_pointerx(), self.p.root.winfo_pointery())
+
+    def new(self, path=False):
         self.p.idle()
         n = simpledialog.askstring(tr("新任務"), tr("這個任務叫什麼名字？"), parent=self.p.root)
         if n is not None:
-            self.scan(K.new(n.strip()))
+            self.scan(K.new(n.strip(), path))
+
+    def paper(self):
+        """可以寫進去的路徑程式。現在選的不是路徑程式，就開一個新的。"""
+        if not self.path.task:
+            self.scan(K.new(path=True))
+        self.turn(0)
+        return self.path
 
     def rename(self):
         self.p.idle()
         t = self.now()
-        if not t.plan:
-            raise RuntimeError(tr("這是自己寫的程式，請按「程式碼」改裡面的 NAME") if t.py else tr("路徑程式的名稱就是檔名，請按「開啟資料夾」改"))
+        if t.py and not t.plan:
+            raise RuntimeError(tr("這是自己寫的程式，請按「程式碼」改裡面的 NAME"))
         n = simpledialog.askstring(tr("改名"), tr("這個任務叫什麼名字？"), initialvalue=t.name, parent=self.p.root)
-        if n and n.strip():
+        if n and n.strip() and not t.py:
+            self.path.save()
+            f = K.rename(t, n.strip())
+            self.path.show(None)
+            self.scan(f)
+        elif n and n.strip():
             self.steps.edit(lambda p: setattr(p, "name", n.strip()))
 
     def remove(self):
         self.p.idle()
+        self.path.save()
         t = self.now()
         if messagebox.askyesno(tr("刪除任務"), tr("刪除「%s」？\n檔案會改名成 .bak 留在 tasks 資料夾") % t.name):
             os.replace(t.file, t.file + ".bak")
             self.scan()
 
     def edit(self):
+        self.path.save()
         f = self.now().file
         if os.name == "nt":
             subprocess.Popen(["notepad", f])
@@ -156,6 +187,9 @@ class TaskTab:
         t, power = self.now(), p.r.enabled
         if t.bad:
             raise RuntimeError(t.bad)
+        if not t.py:
+            self.path.run()
+            return
         if not hasattr(type(p.r), "command"):
             raise RuntimeError(tr("現在是底板模式，請先切回手臂"))
         moves = t.moves
@@ -170,24 +204,19 @@ class TaskTab:
         if moves and not power:
             raise RuntimeError(p.r.fault or tr("這個任務會動到手臂，請先按上方的「馬達」開啟"))
         v, h = p.vision, 24.0
-        if t.py:
-            try:                                # 任務不一定用得到鏡頭，所以現在沒有也沒關係，用到時才說
-                v.unfollow()
-                v.open()
-                h = v.height() * 1000
-            except Exception:
-                pass
-        else:
-            q, base = p.start()
-            steps = P.check(P.load(t.file), q, base)
-            p.view.set_plan(steps, q, base)
+        try:                                    # 任務不一定用得到鏡頭，所以現在沒有也沒關係，用到時才說
+            v.unfollow()
+            v.open()
+            h = v.height() * 1000
+        except Exception:
+            pass
         if power and (moves or not t.plan):     # 馬達沒開就一定不會動，不用問
             ask = tr("執行任務「%s」，速度 %d%%。\n") % (t.name, p.pct)
             if only:
                 ask += tr("只執行：%s\n") % do[0][1].text()
             elif t.plan and t.plan.times != 1:
                 ask += tr("重複 %d 次\n") % t.plan.times if t.plan.times else tr("會一直重複，按「中止」才停\n")
-            elif t.py and not t.plan:
+            elif not t.plan:
                 ask += tr("任務是一個程式，手臂會怎麼動由它決定，只執行你信任的檔案。\n")
             if not (p.sure() and messagebox.askyesno(tr("執行任務"), ask + tr("手臂周圍淨空，手在急停上？"))):
                 return
@@ -225,6 +254,7 @@ class TaskTab:
         if not self.p.busy:
             self.arm = None
         self.steps.light(self.arm and self.arm._line)
+        self.path.tick()
         if not self.lines:
             return
         new, self.lines[:] = list(self.lines), []

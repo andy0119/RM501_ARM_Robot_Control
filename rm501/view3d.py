@@ -165,13 +165,13 @@ class View(tk.Canvas):
     FAR = .35                                   # 透視的強弱
     MID = (.10, 0, .17)                         # 畫面中心對準的位置
     LIGHT = (.36, -.62, .70)
+    show_plan = show_trail = True               # 要不要畫預定、實際路徑。換真機重建畫面後也要記得，所以放在這裡
 
     def __init__(self, p, **k):
         super().__init__(p, bg="#0d1014", highlightthickness=0, **k)
         self.az, self.el, self.zoom = *self.VIEWS[tr("斜")], 1.0
         self.trail, self.plan, self.drag, self.grip = [], [], None, None
         self.four = self.wire = self.cams = False
-        self.show_plan = self.show_trail = True     # 要不要畫預定、實際路徑
         self.last, self.vel, self.prev = (list(C.HOME_POSE), [0, 0], False), [0.0] * 11, None
         self.part = self.target = self.ghostq = self.axis = None    # 選取的模型、拖手臂的目標、正在拖的軸
         self.reach = True

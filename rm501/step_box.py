@@ -73,7 +73,7 @@ class StepBox:
         """清單下面的說明：選到的那一步有問題就說原因。"""
         t, i = self.task, self.box.curselection()
         if t and not t.bad and not t.plan:
-            self.note.configure(text=tr("這是自己寫的程式，按上面的「程式碼」改") if t.py else tr("這是路徑程式，按上面的「程式碼」改"), fg=DIM)
+            self.note.configure(text=tr("這是自己寫的程式，按上面的「程式碼」改"), fg=DIM)
         elif t and t.plan and i and i[0] in self.bad:
             self.note.configure(text=tr("第 %d 步到不了：%s") % (i[0] + 1, self.bad[i[0]]), fg=BAD)
         else:

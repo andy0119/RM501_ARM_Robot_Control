@@ -585,7 +585,11 @@ open(os.path.join(K.FOLDER, "helper_x.py"), "w").write("V = 12345\n"); go_task(f
 err("  出錯會說第幾行", lambda: go_task(put_task("e.py", "def run(arm):\n    x = 900\n    arm.move(x, 0, 0)\n"), r), RuntimeError, "第 3 行"); err("  用按鈕建的說第幾步", lambda: go_task(put_task("e2.py", "def run(arm):\n    arm.home()\n    arm.move(900, 0, 0)\n"), r), RuntimeError, "第 2 步")
 w = put_task("w.py", "def run(arm):\n    while True:\n        try: arm.wait(60)\n        except Exception: pass\n"); threading.Timer(.5, halt.set).start(); t0 = time.time(); err("  中止時任務自己攔不住", lambda: go_task(w, r), RuntimeError, "已停止"); ok("    馬上停", time.time() - t0 < 1.5 and r.enabled, time.time() - t0)
 w = put_task("m.py", "def run(arm):\n    arm.joints(60, 0, 0, -90, 0)\n    arm.joints(0, 0, 0, -90, 0)\n"); threading.Timer(.8, lambda: (halt.set(), r.stop())).start(); err("  移動中也能中止", lambda: go_task(w, r), RuntimeError, "已停止"); ok("    沒有走完", r.fb[0] < 55, r.fb[0])
-p = put_task("t.txt", "PTP A1 5, A2 -10, A3 -20, A4 -80, A5 0\nGRIP FALSE\n"); go_task(p, r); ok("  路徑程式也能當任務", abs(r.fb[0] - 5) < .3 and r.grip is False, r.fb)
+p = put_task("t.txt", "PTP A1 5, A2 -10, A3 -20, A4 -80, A5 0\nGRIP FALSE\n"); halt.clear(); P.run(r, P.load(p), halt); ok("  路徑程式也能當任務", abs(r.fb[0] - 5) < .3 and r.grip is False and not K.Task(p).bad and not K.Task(p).py, r.fb)
+g = K.new("左/右 1", path=True); ok("  新的路徑程式，檔名不能用的字會換掉", os.path.basename(g) == "左_右 1.txt" and P.load(g) == "HOME\n" and os.path.basename(K.new(path=True)) == "path_1.txt", g); err("    同名會擋", lambda: K.new("左/右 1", path=True), ValueError, "已經有叫"); err("    空的名稱會擋", lambda: K.new("..", path=True), ValueError, "不能用")
+g = K.rename(K.Task(g), "新的"); ok("    改名", K.Task(g).name == "新的" and not os.path.exists(os.path.join(K.FOLDER, "左_右 1.txt"))); err("    改成已經有的會擋", lambda: K.rename(K.Task(g), "path_1"), ValueError, "已經有叫"); os.remove(g); os.remove(os.path.join(K.FOLDER, "path_1.txt"))
+g = K.bring(put_task("old.json", '{"steps":[{"type":"wait","sec":1}]}')); ok("    舊的 .json 匯入會變成文字", os.path.basename(g) == "old.txt" and P.load(g) == "WAIT 1\n", P.load(g)); os.remove(g); open(os.path.join(out_dir, "big5.txt"), "wb").write("; 中文".encode("big5")); err("    編碼不對會說", lambda: K.bring(os.path.join(out_dir, "big5.txt")), ValueError, "UTF-8")
+_ex = K.Task(os.path.join(_kf, "example_program.txt")); ok("    附的路徑程式檢查得過", not _ex.bad and len(P.check(P.load(_ex.file), C.HOME_POSE)) > 10)
 try: import cv2 as _cv
 except ImportError: pass
 else:

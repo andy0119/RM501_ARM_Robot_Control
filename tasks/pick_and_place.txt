@@ -1,0 +1,15 @@
+; 固定位置夾取：從 P2 夾起來，放到 P4。不用鏡頭
+P1 = {X 400, Y 0, Z 100, RX 0, RY 70}
+P2 = {X 400, Y 0, Z 15, RX 0, RY 70}
+P3 = {X 300, Y 200, Z 100, RX 0, RY 70}
+P4 = {X 300, Y 200, Z 17, RX 0, RY 70}
+GRIP FALSE
+PTP P1
+LIN P2
+GRIP TRUE
+LIN P1
+PTP P3
+LIN P4
+GRIP FALSE
+LIN P3
+HOME

@@ -64,6 +64,11 @@ class Places:
         self.put.setdefault(color, []).append(t)
         self.save()
 
+    def undo(self, color, t):
+        """其實沒有放 (沒夾到)。"""
+        self.put[color] = [v for v in self.put.get(color, []) if v is not t]
+        self.save()
+
     def clear(self, color):
         """這個顏色的都收走了。"""
         self.put.pop(color, None)

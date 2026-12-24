@@ -110,9 +110,10 @@ def _spots(own, other):
     return sorted(out, reverse=True)
 
 
-def grasps(t, others, q0, n=5):
+def grasps(t, others, q0, n=5, fits=None):
     """t = 要夾的物體 (handeye.Thing)，others = 旁邊的東西，只看到一部分的也要給。
-    回傳最多 n 種夾法，分數 (0~100) 高的在前面。沒有辦法夾就丟 Unreachable，並說明原因。"""
+    回傳最多 n 種夾法，分數 (0~100) 高的在前面。沒有辦法夾就丟 Unreachable，並說明原因。
+    fits(x, y, z, pitch, roll) = 這樣夾可不可以，例如放的地方也要到得了。"""
     g, o, h = C.GRIPPER, np.array([t.x, t.y]), t.h * 1000
     own, u = _fill(t, o), o / np.linalg.norm(o)
     other = np.zeros_like(own)
@@ -150,7 +151,7 @@ def grasps(t, others, q0, n=5):
                 q = ik(x, y, z / 1000, pitch, r)
             except Unreachable:
                 continue
-            if lowest(q) < -.001:
+            if lowest(q) < -.001 or fits and not fits(x, y, z / 1000, pitch, r):
                 continue
             level, down, turnless = 1 - abs(lean) / LEAN, 1 - (pitch + 90) / 45, 1 - abs(r - q0[4]) / 270
             score = 100 * (.35 * flat + .25 * near + .2 * level + .1 * down + .1 * turnless)
@@ -167,7 +168,7 @@ def grasps(t, others, q0, n=5):
                 break
     if not out:
         if others:                              # 分清楚是旁邊的東西擋住，還是手臂到不了
-            grasps(t, [], q0, 1)
+            grasps(t, [], q0, 1, fits)
             raise Unreachable(tr("旁邊的東西太近，手指放不下去"))
         raise Unreachable(tr("手臂用夾得到的角度到不了這裡，請把物體移近或轉個方向"))
     return out
@@ -262,6 +263,27 @@ def can_place(x, y):
     return False
 
 
+def reaches(t, spot):
+    """給 grasps 的 fits：用同樣的斜度和 A5，能不能把 t 的中心放到 spot (x, y)。"""
+    seen, turn = {}, atan2(spot[1], spot[0])
+
+    def fits(x, y, z, pitch, roll):
+        a = turn - atan2(y, x)
+        dx, dy = x - t.x, y - t.y                       # 指尖離物體中心多遠，放的時候跟著底座一起轉
+        at = Grasp(0, x, y, z, pitch, roll, 0, None, 0, 0, {})
+        x, y = spot[0] + dx * cos(a) - dy * sin(a), spot[1] + dx * sin(a) + dy * cos(a)
+        k = round(np.hypot(x, y), 3), round(z, 4), pitch, round(roll, 1)
+        if k not in seen:
+            try:
+                v = Grasp(0, x, y, z + GAP, pitch, roll, 0, ik(x, y, z + GAP, pitch, roll), 0, 0, {})
+                v.pre = before(v)                       # 放開後退得夠遠，夾爪才不會還包著它
+                seen[k] = lowest(v.q) > -.001 and v.pre is not None and not _hits(v.pre, v.pre, None, [moved(t, at, x, y)[0]], np.zeros(3), None)
+            except Unreachable:
+                seen[k] = False
+        return seen[k]
+    return fits
+
+
 def hang(t, v):
     """夾著 t 的時候，指尖下面最多有多長 (m)。路上夾爪會改變斜度，所以算最長的方向。"""
     return float(np.hypot(max(v.z, t.h - v.z), np.hypot(*t.size) / 2000))
@@ -278,15 +300,19 @@ def moved(t, v, x, y):
 
 
 def place(t, v, spot, others=(), keep=()):
-    """把用 v 夾著的 t 放到 spot (x, y)。那裡有東西就往旁邊排開。keep = 要留給別人的位置。
+    """把用 v 夾著的 t 放到 spot (x, y)。那裡已經有東西才往旁邊排開，到不了就說到不了，不會自己換地方。keep = 要留給別人的位置。
     斜度和 A5 都和夾的時候一樣，放下去才會是平的。回傳 Grasp，多一個 .thing = 放好之後的物體。"""
     step = C.GRIPPER["open"] / 2 + C.GRIPPER["thick"] + np.hypot(*t.size) / 2 + 5
     s = np.array(spot, float)
     side, tall, full, k = np.array([-s[1], s[0]]) / np.hypot(*s), max([o.h for o in others] + [0]) * 1000, False, np.ones((17, 17), np.uint8)
     for i in sorted(range(-SLOTS, SLOTS + 1), key=lambda i: (abs(i), -i)):
-        x, y = map(float, s + side * i * step / 1000)
-        if i and any(np.hypot(x - a, y - b) < step / 1000 for a, b in keep):
+        want = s + side * i * step / 1000
+        if i and any(np.hypot(*(want - k0)) < step / 1000 for k0 in keep):
             continue
+        x, y = map(float, want)
+        for _ in range(4):                                              # 夾的地方不一定在正中間，所以要讓物體的中心對準，不是指尖
+            thing, turned = moved(t, v, x, y)
+            x, y = float(x + want[0] - thing.x), float(y + want[1] - thing.y)
         thing, turned = moved(t, v, x, y)
         o = np.array([x, y])
         other = np.zeros((int(2 * HALF / MM),) * 2, np.uint8)
@@ -301,10 +327,15 @@ def place(t, v, spot, others=(), keep=()):
             continue
         try:
             out = Grasp(v.score, x, y, v.z + GAP, v.pitch, v.roll, v.width, ik(x, y, v.z + GAP, v.pitch, v.roll), turn, v.lean, {})
+            out.pre, out.thing = before(out), thing
         except Unreachable:
+            out = None
+        if out is None or lowest(out.q) < -.001 or not out.pre or _hits(out.pre, out.pre, None, [thing], np.zeros(3), None):
+            if i == 0:
+                break
             continue
-        out.pre, out.thing, out.no = before(out), thing, i
-        if lowest(out.q) < -.001 or not out.pre or _hits(out.pre, out.pre, None, [thing] + list(others), np.zeros(3), None):
+        if _hits(out.pre, out.pre, None, list(others), np.zeros(3), None):
+            full = True
             continue
         return out
     raise Unreachable(tr("放置點放滿了，請先收走，再到「放置點」按「收走了」") if full else tr("用這種夾法，手臂放不到放置點，請把放置點移近一點或遠一點"))

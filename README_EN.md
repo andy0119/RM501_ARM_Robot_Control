@@ -9,6 +9,7 @@ A Python control system for the Mitsubishi RM-501 5-axis arm, its electric gripp
 - **Manual control**: A1~A5, X Y Z and RX RY can be jogged by holding a button, moved in small steps, or sent to a typed target
 - **Forward/inverse kinematics**: finds the gripper angle automatically, shows the reachable range, and lifts first if a move would hit the table
 - **Path programs**: `PTP`, `LIN`, `CONT`, `LOOP`, `FOR`, `IF`, subprograms, `BASE`, `TOOL`, checked as you type
+- **Tasks**: the panel only controls the arm; what to do is written in separate files that you import. "Sort by colour" is included
 - **3D simulation**: preview paths, show trails and speeds, import STL / OBJ, drag the arm
 - **Cameras**: live images from two Basler cameras, focusing, saving photos, ChArUco lens calibration, and coordinate conversion: the outside camera finds objects, the arm camera moves in to check
 - **Protection**: joint limits, stop when an axis cannot follow, E-stop, watchdog power-off
@@ -161,7 +162,34 @@ Push each axis slowly by hand. It records the angle where each sensor triggers a
 
 One axis moves at a time: go to 15° before the trigger → touch the sensor at 2°/s → back off 3° → touch twice more at 0.5°/s → compute the origin → go home. It stops if the two touches differ by more than 0.5°, if the sensor is not found within 10° extra travel, or if the sensor stays on. **It never drives into the mechanical stops.** Accuracy depends on how well the arm was aligned by hand in B2. It also works in simulation, with a made-up origin error for practice. **Not yet tested on the real arm.**
 
-**D. Writing your own program**: see `example_pick.py`
+**D. Importing tasks**
+
+The panel only controls the arm; what to do comes from a "task". One file is one task, stored in the `tasks` folder.
+
+1. Open the "Tasks" tab, press "Import" and choose a `.py` or `.txt` file (`.txt` is a path program from the panel). "New task" starts one from a template
+2. Select a task and press "Run". It asks before moving, and "Stop" stops it at any time. Save changes to the file and press "Run" again to use them
+3. Text printed by the task and errors (with the line number) appear below
+
+A `.py` file needs `run(arm)`. Units are mm and degrees, the same numbers as on the panel:
+
+```python
+"""Take the red ones to X380 Y200"""
+NAME = "Pick red"
+
+def run(arm):
+    for t in arm.find("red"):           # outside camera finds objects
+        arm.pick(t, to=(380, 200))      # pick and place, path planned automatically
+    arm.home()
+```
+
+- **Moving**: `arm.move` `arm.line` `arm.joints` `arm.home` `arm.close` `arm.open` `arm.table` `arm.speed` `arm.wait`
+- **Cameras**: `arm.find` `arm.check` `arm.pick` `arm.spot`; calculate the coordinates on the "Cameras" tab first
+- **Using another vision program**: `arm.photo()` gives you the picture; turn your pixel result into arm coordinates with `arm.to_table(x, y)`
+- **Path programs**: `arm.run("HOME")`
+
+Press "Help" on the "Tasks" tab for everything. Joint limits, stopping when an axis cannot follow and the watchdog also protect tasks, and they never go faster than the panel speed. **But a task is a real program: only import files you trust.** Included: `sort_colors.py` sorts by colour, `pick_and_place.txt` picks at fixed positions. Tested in simulation only so far
+
+**E. Controlling the arm without the panel**: see `example_pick.py`
 
 ```python
 from rm501.robot import Robot
@@ -257,7 +285,7 @@ Set where objects go under "Drop spots". For a colour without a drop spot the ar
 - **Numbers**: enter X and Y (mm) and press "Save". X is in front of the arm, Y is sideways, positive to the left when you stand behind the arm
 - **Arm position**: move the fingertips to the place and press "Use arm position" for that colour
 
-Then "Pick it up" picks the object, carries it over, places it and backs off. A second object of the same colour goes next to the first, about 6 cm apart, so leave room beside the tag. After taking the objects away press "Cleared" so the next one starts on the tag again. The place must be as high as the table the object was picked from. Stick the tags on before pressing "Empty table". The result is stored in `calib/places.json`
+Then "Pick it up" picks the object, carries it over, places it and backs off. A second object of the same colour goes next to the first, about 6 cm apart, so leave room beside the tag. After taking the objects away press "Cleared" so the next one starts on the tag again. The place must be as high as the table the object was picked from. **Drop spots 42 to 44 cm from the base work best**: blocks 36 to 48 cm away can all be placed there. The arm has only 5 axes and must pick and place with the same gripper angle, so it cannot place if the two distances differ too much; the program says so. Stick the tags on before pressing "Empty table". The result is stored in `calib/places.json`
 
 **Choosing what to pick**: every object in the picture has a number, and the list shows its colour, position and size. Press "Colour" to choose which colour to pick. With red chosen it takes the largest red object; if there is none it says so and does not take another colour. You can also click an object in the left picture. The program does not know what an object is, only its colour, size and position. Red, orange, yellow, green and blue work best; white and purple are easily changed by the lighting
 

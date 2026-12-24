@@ -21,6 +21,8 @@ from rm501.kinematics import Unreachable, check_limits, fk, ik, line, nearest, r
 from rm501.robot import Robot
 from rm501.track import Segment, Track
 from rm501.view3d import View, joints, plan_frames
+from rm501.task import help_text as task_help
+from rm501.task_tab import TaskTab
 from rm501.vision_tab import VisionTab
 from rm501.xy import XY
 
@@ -51,6 +53,7 @@ class Pendant:
         self.busy = self.jogging = False
         self.result = self.step_now = self.shown = self.memo = self.next = None
         self.note = self.homing_done = ""
+        self.scale, self.at_tasks = 1.0, False      # 任務自己要放慢多少、現在是不是在「任務」那一頁
         self.halt, self.homed, self.seen, self.calc, self.due = threading.Event(), False, None, None, 0.0
         self.split = robot.xy is None               # 手臂和底板是兩份 FPGA 檔
         root.title(tr("RM-501 教導器") + (tr("  [模擬]") if sim else ""))
@@ -227,8 +230,8 @@ class Pendant:
         h = tk.Frame(o, bg=CARD)
         h.pack(fill="x", pady=(0, 4))
         self.tab = {}
-        for n in (tr("路徑程式"), tr("3D 軌跡"), tr("鏡頭")):
-            self.tab[n] = [self.btn(h, n, lambda n=n: self.show_tab(n), width=10, pady=2), tk.Frame(o, bg=CARD)]
+        for n in (tr("路徑程式"), tr("任務"), tr("3D 軌跡"), tr("鏡頭")):
+            self.tab[n] = [self.btn(h, n, lambda n=n: self.show_tab(n), width=7, pady=2), tk.Frame(o, bg=CARD)]
             self.tab[n][0].pack(side="left", padx=2)
         r = self.runbar = tk.Frame(o, bg=CARD)
         r.pack(side="bottom", fill="x", pady=(4, 0))
@@ -240,6 +243,7 @@ class Pendant:
             self.btn(h, t, f, KEY, 10, pady=3).pack(side="right", padx=2, ipadx=6)
         self.view_tab(self.tab[tr("3D 軌跡")][1])
         self.vision = VisionTab(self, self.tab[tr("鏡頭")][1])
+        self.tasks = TaskTab(self, self.tab[tr("任務")][1])
         c = self.tab[tr("路徑程式")][1]
         t = tk.Frame(c, bg=BG)
         t.pack(fill="both", expand=True, pady=4)
@@ -532,6 +536,9 @@ class Pendant:
             f.pack(fill="both", expand=True) if k == n else f.pack_forget()
         if n == tr("鏡頭"):
             self.try_(self.vision.open)
+        self.at_tasks = n == tr("任務")
+        if self.at_tasks:
+            self.try_(self.tasks.scan)
 
     def base_pos(self):
         try:
@@ -584,7 +591,7 @@ class Pendant:
 
     def set_speed(self, n):
         self.pct = n
-        self.r.override = n / 100
+        self.r.override = n / 100 * self.scale
         if self.xy:
             self.xy.override = n / 100
         if self.slide.get() != n:
@@ -592,6 +599,11 @@ class Pendant:
         self.lamp[tr("速度")].configure(text=tr("%d%% ▾") % n)
         for k, b in self.sp.items():
             b.configure(bg=ON if k == n else KEY)
+
+    def set_scale(self, k):
+        """任務執行中自己要放慢。不會比面板設的速度快。"""
+        self.scale = k
+        self.r.override = self.pct / 100 * k
 
     def set_inc(self, n):
         self.inc = n
@@ -1171,7 +1183,7 @@ class Pendant:
 
     def help(self):
         w = tk.Toplevel(self.root, bg=BG)
-        w.title(tr("路徑程式的寫法"))
+        w.title(tr("任務的寫法") if self.at_tasks else tr("路徑程式的寫法"))
         h = tk.Frame(w, bg=BG)
         h.pack(fill="x", padx=14, pady=(10, 0))
         self.btn(h, tr("開啟完整說明書"), self.manual, KEY, 11, pady=2).pack(side="left")
@@ -1180,7 +1192,7 @@ class Pendant:
         t.configure(yscrollcommand=b.set)
         b.pack(side="right", fill="y")
         t.pack(fill="both", expand=True)
-        t.insert("1.0", P.help_text() + tr("\n\n【可用範圍 (度)】\n") + "\n".join("A%d  %g ~ %g" % (i + 1, C.QMIN[i], C.QMAX[i]) for i in range(5)))
+        t.insert("1.0", task_help() if self.at_tasks else P.help_text() + tr("\n\n【可用範圍 (度)】\n") + "\n".join("A%d  %g ~ %g" % (i + 1, C.QMIN[i], C.QMAX[i]) for i in range(5)))
         t.configure(state="disabled")
         w.bind("<Escape>", lambda e: (self.kill(), w.destroy()))        # Esc 在哪個視窗都是停止
 
@@ -1213,6 +1225,10 @@ class Pendant:
         return re.search(r"(?mi)^\s*LOOP\b", self.text()) is not None
 
     def run_path(self):
+        if self.at_tasks:                       # 在「任務」那一頁，執行的是選到的任務
+            self.try_(self.tasks.run)
+            return
+
         def prep():
             self.idle()
             if not self.r.enabled:
@@ -1310,6 +1326,7 @@ class Pendant:
         elif r.fault:
             self.say(r.fault, "#ff8f8f")
         self.vision.tick()
+        self.tasks.tick()
 
     def switch_lang(self, new):
         """換語言要重新開啟程式。會回到模擬模式，所以馬達要先關。"""

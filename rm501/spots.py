@@ -44,7 +44,7 @@ class Spots:
         self.key(w, tr("存好"), self.store, GREEN).pack(fill="x", ipady=3)
         self.msg = tk.Label(w, text="", bg=BG, fg=TXT, font=(F, 10), anchor="w", justify="left", wraplength=560)
         self.msg.pack(fill="x", pady=(8, 0))
-        self.fill(tr("X 是手臂前方，Y 是左右 (站在手臂後面，左邊是正的)。空白 = 夾好後停在原地，不放。\n同一種顏色放第二個時，會自動往旁邊排開"))
+        self.fill(tr("X 是手臂前方，Y 是左右 (站在手臂後面，左邊是正的)。空白 = 夾好後停在原地，不放。\n同一種顏色放第二個時，會自動往旁邊排開。離手臂底座 42 ~ 44 cm 最好用"))
 
     def key(self, p, text, cmd, color=KEY):
         return self.p.btn(p, text, lambda: self.go(cmd), color, 10, pady=2)
@@ -183,8 +183,7 @@ class Spots:
         import numpy as np
         from . import grasp
         X, c, r = np.array(v.cal["hand"]), v.cams["hand"], p.r
-        eye = [k[3] for k in v.cal["out"][:3]] if v.cal["out"] else None
-        around = (list(v.near) if v.found else []) + v.places.all()
+        eye, around = v.eye(), v.obstacles()
 
         def go_to(q):
             for k in G.travel(r.command(), q, around, eye):

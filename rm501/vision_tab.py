@@ -22,6 +22,9 @@ FAR = 10.0                                  # 兩台鏡頭看到的位置差超�
 
 
 class VisionTab:
+    class Unseen(RuntimeError):
+        """手臂鏡頭沒有看到物體。"""
+
     def __init__(self, panel, box):
         self.p, self.box, self.H = panel, box, None
         self.cams, self.lens, self.room = {}, {}, None
@@ -29,6 +32,7 @@ class VisionTab:
         self.cal, self.empty, self.found, self.sel, self.good = None, None, [], None, None
         self.near, self.ways, self.pick, self.why, self.around = [], [], 0, "", []      # 旁邊的東西、夾法、選第幾種、不能夾的原因
         self.way_there, self.steps, self.secs = [], [], 0.0       # 自動產生的路徑
+        self.to = None                      # 這一次改放到哪裡 (x, y) m。False = 夾著不放，None = 照放置點
         self.places, self.drop, self.way_drop, self.more, self.spots = None, None, [], [], None       # 放置點、放下的姿勢、去放的路徑
         self.fps, self.follow, self.stat, self.moving = C.TRACK_FPS, None, (0.0, 0.0, 0.0), 0.0
         self.draws, self.due, self.imgs, self.ready, self.later = {}, 0.0, {}, False, []
@@ -251,6 +255,12 @@ class VisionTab:
         self.p.idle()
         self.unfollow()
         self.open()
+        self.usable(*roles)
+
+    def usable(self, *roles):
+        """這幾台鏡頭現在能不能用。任務在背景執行時也會用到，所以不能碰視窗。"""
+        if not self.ready or self.H is None:
+            raise RuntimeError(tr("鏡頭還沒準備好，請先打開「鏡頭」那一頁"))
         self.arm_ok()
         for r in roles:
             n = tr("外面鏡頭") if r == "out" else tr("手臂鏡頭")
@@ -421,21 +431,50 @@ class VisionTab:
 
     def search(self):
         self.need_cal("out")
-        h, H = self.height(), self.H
-        if self.room:
-            self.room.show = "cubes"
+        h = self.height()
 
         def go():
-            q = list(self.p.r.fb)
-            self.near = H.things(self.snap("out"), H.camera(self.cal, "out", q), self.lens["out"], self.cal, h, self.empty, cut=True)
-            self.found = self.loose(self.near)
-            self.sel, self.good, self.moving = self.wanted(), None, 0.0
+            self.look_out(h)
+            self.sel = self.wanted()
             self.plan()
 
         def done():
             self.later.append(self.list)
             return tr("找到 %d 個物體") % len(self.found)
         self.p.work(tr("找物體中"), go, done)
+
+    def look_out(self, h):
+        """外面鏡頭拍一張，找高度 h (m) 的物體。"""
+        H = self.H
+        if self.room:
+            self.room.show = "cubes"
+        self.near = H.things(self.snap("out"), H.camera(self.cal, "out", list(self.p.r.fb)), self.lens["out"], self.cal, h, self.empty, cut=True)
+        self.found = self.loose(self.near)
+        self.sel, self.good, self.moving, self.ways, self.why = None, None, 0.0, [], ""
+
+    def eye(self):
+        """外面鏡頭的位置 (m)，沒有就是 None。"""
+        return [v[3] for v in self.cal["out"][:3]] if self.cal and self.cal["out"] else None
+
+    def obstacles(self):
+        """已經知道桌上有的東西。"""
+        return (list(self.near) if self.found else []) + self.places.all()
+
+    def blocking(self, q):
+        """手臂在這個姿勢會不會擋到外面鏡頭。"""
+        import numpy as np
+        from .view3d import joints
+        if not (self.cal and self.cal["out"] and self.lens.get("out")):
+            return False
+        T, cam, J = np.array(self.cal["out"]), self.lens["out"], np.array(joints(q))
+        p = np.concatenate([np.linspace(a, b, 15) for a, b in zip(J, J[1:])])
+        z = (p - T[:3, 3]) @ T[:3, 2]                               # 在鏡頭前面多遠
+        p, z = p[z > .05], z[z > .05]
+        if not len(p):
+            return False
+        uv, (w, h) = self.H.to_pixel(T, cam, p), cam[2]
+        r = .075 * cam[0][0, 0] / z                                 # 手臂大約多粗
+        return bool(((uv[:, 0] > -r) & (uv[:, 0] < w + r) & (uv[:, 1] > -r) & (uv[:, 1] < h + r)).any())
 
     def loose(self, near):
         """可以夾的：整個看得到，而且不是已經放好的。"""
@@ -490,7 +529,7 @@ class VisionTab:
             t += tr("\n夾法 %d/%d　%.0f 分　寬 %.0f mm　RX %.0f°　RY %.0f°　兩指高低差 %.0f°") % (self.pick + 1, len(self.ways), g.score, g.width, g.roll, -g.pitch, abs(g.lean))
             if self.way_there:
                 d = self.drop
-                t += tr("\n路徑已算好：夾好後放到 X %.0f Y %.0f，大約 %.0f 秒。藍線在「3D 軌跡」，按「去夾」執行") % (d.x * 1000, d.y * 1000, self.secs) if d else (
+                t += tr("\n路徑已算好：夾好後放到 X %.0f Y %.0f，大約 %.0f 秒。藍線在「3D 軌跡」，按「去夾」執行") % (d.thing.x * 1000, d.thing.y * 1000, self.secs) if d else (
                     tr("\n路徑已算好：夾好後停在原地，大約 %.0f 秒。要自動放就按「放置點」設定%s色放哪裡") % (self.secs, self.sel.color))
         if self.why:
             t += tr("\n不能夾：%s") % self.why
@@ -521,37 +560,40 @@ class VisionTab:
         if not self.sel:
             raise RuntimeError(self.missing())
         self.still()
-        H, s, p = self.H, self.sel, self.p
-        import numpy as np
-        X, h = np.array(self.cal["hand"]), s.h
-        first = H.look(X, s.x, s.y, s.z - h / 2, p.r.command())             # 到不了的話現在就說
+        s, p = self.sel, self.p
+        first = self.watch_from(s)                                          # 到不了的話現在就說
         if not self.ready_to_move(tr("手臂鏡頭會移到物體前面，離桌面大約 30 cm")):
             return
         p.idle()
 
-        def go():
-            self.good, t, q, self.ways = None, s, first, []
-            for again in (True, False):
-                self.drive(q)
-                now = list(p.r.fb)
-                img, T = self.snap("hand"), H.camera(self.cal, "hand", now)
-                near = lambda v: (v.x - s.x) ** 2 + (v.y - s.y) ** 2
-                part = H.things(img, T, self.lens["hand"], self.cal, h, cut=True)
-                got = [v for v in part if not v.part and near(v) < .03 ** 2]
-                if got:
-                    self.draws["q"], self.good = now, min(got, key=near)
-                    self.plan([v for v in part if v is not self.good])
-                    return
-                if not (again and part):
-                    break
-                t = min(part, key=near)
-                q = H.look(X, t.x, t.y, t.z - h / 2, p.r.command())
-            raise RuntimeError(tr("手臂鏡頭沒有看到完整的物體。物體太大，或位置差太多"))
-
         def done():
             self.later.append(self.list)
             return tr("確認完成")
-        p.work(tr("手臂鏡頭確認中"), go, done)
+        p.work(tr("手臂鏡頭確認中"), lambda: self.measure(s, first), done)
+
+    def watch_from(self, t):
+        """手臂鏡頭看物體 t 的姿勢。"""
+        import numpy as np
+        return self.H.look(np.array(self.cal["hand"]), t.x, t.y, t.z - t.h / 2, self.p.r.command())
+
+    def measure(self, s, q):
+        """在背景：走到 q，用手臂鏡頭量 s。只看到一部分就往那邊移，再拍一次。"""
+        H, p = self.H, self.p
+        self.good, self.ways = None, []
+        near = lambda v: (v.x - s.x) ** 2 + (v.y - s.y) ** 2
+        for again in (True, False):
+            self.drive(q)
+            now = list(p.r.fb)
+            part = H.things(self.snap("hand"), H.camera(self.cal, "hand", now), self.lens["hand"], self.cal, s.h, cut=True)
+            got = [v for v in part if not v.part and near(v) < .03 ** 2]
+            if got:
+                self.draws["q"], self.good = now, min(got, key=near)
+                self.plan([v for v in part if v is not self.good])
+                return
+            if not (again and part):
+                break
+            q = self.watch_from(min(part, key=near))
+        raise self.Unseen(tr("手臂鏡頭沒有看到完整的物體。物體太大，或位置差太多"))
 
     # ---------- 夾法 ----------
     def plan(self, more=()):
@@ -564,7 +606,14 @@ class VisionTab:
         mine = max(15, t.size[0] / 2) / 1000
         self.around = [v for v in self.near if v is not self.sel and (v.x - t.x) ** 2 + (v.y - t.y) ** 2 > mine ** 2] + self.more + self.places.all()
         try:
-            self.ways = grasp.grasps(t, self.around, self.p.r.fb)
+            at = self.target()
+            try:
+                self.ways = grasp.grasps(t, self.around, self.p.r.fb, fits=grasp.reaches(t, at) if at else None)
+            except ValueError:
+                if not at:
+                    raise
+                grasp.grasps(t, self.around, self.p.r.fb, 1)        # 夾不到就說為什麼夾不到，不然就是放不到
+                raise ValueError(tr("夾得到，但是用同樣的角度放不到 X %.0f Y %.0f。請把放置點移近一點或遠一點") % (at[0] * 1000, at[1] * 1000))
         except ValueError as e:                 # Unreachable 也是 ValueError
             self.why = str(e)
             return
@@ -574,16 +623,20 @@ class VisionTab:
                 return
         self.pick = 0
 
+    def target(self):
+        """選到的物體要放到哪裡 (x, y) m。沒有就是 None。"""
+        return self.places.spot.get(self.sel.color) if self.to is None else self.to or None
+
     def find_path(self):
         """從手臂現在的姿勢，自動產生去夾的整段路徑，並檢查每一步。畫在 3D 軌跡 (藍線)。"""
         from . import grasp
         self.why, self.way_there, self.drop, self.way_drop = "", [], None, []
         q, xy = self.p.start()
         try:
-            eye = [v[3] for v in self.cal["out"][:3]] if self.cal["out"] else None
+            eye = self.eye()
             g, t = self.ways[self.pick], self.good or self.sel
             self.way_there = grasp.journey(q, g, t, self.around, eye)
-            at = self.places.spot.get(self.sel.color)
+            at = self.target()
             if at:                                  # 這個顏色有放置點，就接著算怎麼放
                 self.drop = grasp.place(t, g, at, self.around, self.places.others(self.sel.color))
                 self.drop.thing.color = self.sel.color
@@ -682,30 +735,39 @@ class VisionTab:
         if self.p.r.grip:                       # 路徑一開始會打開夾爪，夾著的東西會掉下來
             raise RuntimeError(tr("夾爪還夾著東西。先移到要放的地方，按「FALSE 打開」，再夾下一個"))
         g = self.path_now()
-        p, text, d, color = self.p, self.program(), self.drop, self.sel.color
-        what = tr("手臂會自己走過去夾起來，再放到 X %.0f Y %.0f，大約 %.0f 秒。") % (d.x * 1000, d.y * 1000, self.secs) if d else tr("手臂會自己走過去夾起來，再退回物體前面，大約 %.0f 秒。") % self.secs
+        p, d, color = self.p, self.drop, self.sel.color
+        what = tr("手臂會自己走過去夾起來，再放到 X %.0f Y %.0f，大約 %.0f 秒。") % (d.thing.x * 1000, d.thing.y * 1000, self.secs) if d else tr("手臂會自己走過去夾起來，再退回物體前面，大約 %.0f 秒。") % self.secs
         if not self.ready_to_move(what + tr("\n鏡頭畫面以外的東西程式看不到，請先看路上有沒有東西擋住") + self.unsure()):
             return
-        last, put = len(text.splitlines()), []
-
-        def on_line(line, n):
-            if d and line >= last and not put:      # 已經放開了。就算之後中止，也要記得那裡有東西
-                put.append(1)
-                self.places.add(color, d.thing)
-                if self.room:
-                    self.room.take(g.x, g.y, (d.thing.x, d.thing.y, d.thing.angle))
 
         def done():
-            if self.room and not d:
-                self.room.take(g.x, g.y)
-            self.found, self.sel, self.good, self.ways, self.way_there = [], None, None, [], []         # 物體已經不在原位
             if d:
                 self.later.append(lambda: (self.spots and self.spots.fill(), self.tell(tr("%s色的放好了，那裡有 %d 個。要夾下一個就再按「找物體」") % (color, len(self.places.put[color])))))
             else:
                 self.later.append(lambda: self.tell(tr("夾好了，停在物體原本位置的前面。先移到要放的地方，按「FALSE 打開」，再夾下一個")))
             return tr("路徑完成")
         p.view.trail.clear()
-        p.work(tr("去夾物體"), lambda: P.run(p.r, text, p.halt, on_line), done)
+        p.work(tr("去夾物體"), self.fetch, done)
+
+    def fetch(self):
+        """在背景：照算好的路徑夾、放。回傳放好的物體，沒有放就是 None。"""
+        g, d, color, text = self.ways[self.pick], self.drop, self.sel.color, self.program()
+        last, put = len(text.splitlines()), []
+
+        def on_line(line, n):
+            if d and line >= last and not put:      # 已經放開了。就算之後中止，也要記得那裡有東西
+                put.append(d.thing)
+                self.places.add(color, d.thing)
+                if self.room:
+                    self.room.take(g.x, g.y, (d.thing.x, d.thing.y, d.thing.angle))
+                if self.spots:
+                    self.later.append(self.spots.fill)
+        P.run(self.p.r, text, self.p.halt, on_line)
+        if self.room and not d:
+            self.room.take(g.x, g.y)
+        self.near = [t for t in self.near if t is not self.sel]
+        self.found, self.sel, self.good, self.ways, self.way_there = [], None, None, [], []         # 物體已經不在原位
+        return put[0] if put else None
 
     def open_spots(self):
         """設定每種顏色放哪裡。"""

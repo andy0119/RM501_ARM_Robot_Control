@@ -382,7 +382,9 @@ else:
         d = GR.place(b, v, spot, put, [(.33, .33)]); way = GR.journey(v.pre, d, None, put, None, GR.hang(b, v))
         M = HE.hand(d.q) @ np.linalg.inv(HE.hand(v.q)); at = np.column_stack([b.low, [1] * 4]) @ M[:3].T        # 夾爪帶著方塊走，實際會到哪裡
         ok("放置：第 %d 個放平、位置和算的一樣" % (i + 1), np.ptp(at[:, 2]) < 1e-4 and abs(at[0, 2] - GR.GAP) < 1e-4 and np.abs(at[:, :2] - d.thing.low[:, :2]).max() < 1e-3 and way, at.tolist()); put.append(d.thing)
-    ok("  第一個在放置點上，其他往旁邊排開", np.hypot(put[0].x - .38, put[0].y - .22) < .004 and min(np.hypot(m.x - n.x, m.y - n.y) for m in put for n in put if m is not n) > .05, [(p.x, p.y) for p in put])
+    b2 = PL.block(.484, .047, 24, 24, 25, .024); far = GR.grasps(b2, [], C.HOME_POSE)[0]; near = GR.grasps(b2, [], C.HOME_POSE, fits=GR.reaches(b2, (.38, .20)))[0]; d = GR.place(b2, near, (.38, .20))
+    err("  這種夾法搆不到放置點就不放，不會換地方", lambda: GR.place(b2, far, (.30, .20)), Unreachable, "放不到"); err("    太近的地方所有夾法都不行", lambda: GR.grasps(b2, [], C.HOME_POSE, fits=GR.reaches(b2, (.30, .20))), Unreachable); ok("    換一種搆得到的夾法", np.hypot(d.thing.x - .38, d.thing.y - .20) < 1e-5, (far.pitch, near.pitch))
+    ok("  第一個在放置點上，其他往旁邊排開", np.hypot(put[0].x - .38, put[0].y - .22) < 1e-5 and min(np.hypot(m.x - n.x, m.y - n.y) for m in put for n in put if m is not n) > .05, [(p.x, p.y) for p in put])
     ok("  不會佔到別的顏色的位置", min(np.hypot(p.x - .33, p.y - .33) for p in put) > .05)
     err("  放滿了會說", lambda: [put.append(GR.place(b, v, spot, put).thing) for _ in range(12)], Unreachable, "放滿"); err("  太遠放不到", lambda: GR.place(b, v, (.70, 0)), Unreachable, "放不到")
     fp = os.path.join(tempfile.mkdtemp(), "calib", "places.json"); s1 = PL.Places(fp); s1.set({"紅": (.38, .22), "藍": (.33, .33)}); s1.add("紅", put[0]); s2 = PL.Places(fp)
@@ -520,11 +522,35 @@ rec = sense([wrist(0, 18)] + [wrist(m, 18) for m in (30, -10) * 3], lambda q, e:
 ok("沒動的 5 號馬達不會被當成穩定 (真機遇過)", rec.judge(4)[2] in ("A4", "A5") and rec.entry(4) == "?", (rec.judge(4)[2:], rec.entry(4)))
 _f, homing.FILE = homing.FILE, os.path.join(d, "homing.json"); homing.save({"4": k}); homing.save(A1); ok("資料存檔會合併", set(homing.load()) == {"1", "4"})
 open(homing.FILE, "w").write("{}x"); err("壞掉的檔案", homing.load, homing.HomingError, "讀不懂"); homing.FILE = _f
+# --- 任務：匯入別的程式 ---
+import tempfile
+from rm501 import task as K, path as TP
+_kf, K.FOLDER = K.FOLDER, os.path.join(tempfile.mkdtemp(), "tasks"); out_dir = tempfile.mkdtemp(); halt, said = threading.Event(), []
+def put_task(name, text):
+    p = os.path.join(out_dir, name); open(p, "w", encoding="utf-8").write(text); return p
+def go_task(p, r):
+    halt.clear(); said.clear(); K.start(K.Task(p), K.Arm(r, halt, said.append, scale=lambda k: said.append(k)))
+f = K.bring(put_task("a.py", '"""說明"""\nNAME = "甲"\nimport helper_x\ndef run(arm):\n    print("hi", helper_x.V)\n    arm.speed(50)\n    arm.joints(10, -10, -20, -80, 0)\n    arm.close()\n    print(*["%.0f" % v for v in arm.angles])\n'))
+open(os.path.join(K.FOLDER, "_skip.py"), "w").write("x = 1\n"); open(os.path.join(K.FOLDER, "helper_x.py"), "w").write("V = 7\n")
+ok("任務：匯入後列得出名稱和說明", [(t.name, t.note) for t in K.listing() if not t.bad] == [("甲", "說明")] and len(K.listing()) == 2, [(t.name, t.bad) for t in K.listing()])
+err("  同名要先問", lambda: K.bring(put_task("a.py", "def run(arm):\n    arm.home()\n")), FileExistsError); K.bring(os.path.join(out_dir, "a.py"), True); ok("  舊的有留著", "helper_x" in open(f + ".bak", encoding="utf-8").read()); os.replace(f + ".bak", f)
+err("  沒有 run(arm) 不能匯入", lambda: K.bring(put_task("b.py", "def go():\n    pass\n")), ValueError, "run(arm)"); err("  寫錯會說第幾行", lambda: K.bring(put_task("c.py", "x = 1\ndef run(arm)\n")), ValueError, "第 2 行"); err("  別種檔案", lambda: K.bring(put_task("d.exe", "")), ValueError, ".py")
+r = Robot(simulate=True); r.zero(); r.enable(); go_task(f, r)
+ok("  執行、呼叫同資料夾的檔案、print 顯示在面板", said == ["hi 7", .5, "10 -10 -20 -80 0"] and r.grip is True, said)
+err("  出錯會說第幾行", lambda: go_task(put_task("e.py", "def run(arm):\n    arm.home()\n    arm.move(900, 0, 0)\n"), r), RuntimeError, "第 3 行")
+w = put_task("w.py", "def run(arm):\n    while True:\n        try: arm.wait(60)\n        except Exception: pass\n"); threading.Timer(.5, halt.set).start(); t0 = time.time(); err("  中止時任務自己攔不住", lambda: go_task(w, r), RuntimeError, "已停止"); ok("    馬上停", time.time() - t0 < 1.5 and r.enabled, time.time() - t0)
+w = put_task("m.py", "def run(arm):\n    arm.joints(60, 0, 0, -90, 0)\n    arm.joints(0, 0, 0, -90, 0)\n"); threading.Timer(.8, lambda: (halt.set(), r.stop())).start(); err("  移動中也能中止", lambda: go_task(w, r), RuntimeError, "已停止"); ok("    沒有走完", r.fb[0] < 55, r.fb[0])
+p = put_task("t.txt", "PTP A1 5, A2 -10, A3 -20, A4 -80, A5 0\nGRIP FALSE\n"); go_task(p, r); ok("  路徑程式也能當任務", abs(r.fb[0] - 5) < .3 and r.grip is False, r.fb)
+r.disable(); err("  馬達關了不會動", lambda: go_task(f, r), RuntimeError, "馬達"); r.close(); K.FOLDER = _kf
+ok("  附的任務都能用", [t.bad for t in K.listing()] == [""] * len(K.listing()) and len(K.listing()) >= 2 and TP.check(TP.load(os.path.join(K.FOLDER, "pick_and_place.txt")), C.HOME_POSE, (0, 0)), [t.name for t in K.listing()])
+import inspect as _ins, json as _js
+_en2 = _js.load(open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "rm501", "lang_en.json"), encoding="utf-8"))
+_no = [n for n, v in vars(K.Arm).items() if n[0] != "_" and _ins.getdoc(v) and n not in ("CannotPick", "Unreachable") and _ins.getdoc(v) not in _en2]; ok("  說明都有英文", not _no and "arm.pick" in K.help_text(), _no)
 # --- 英文翻譯：每一句顯示的中文都要有英文 ---
 import ast as _ast, glob as _glob, json as _json, re as _re
 _en = _json.load(open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "rm501", "lang_en.json"), encoding="utf-8"))
 _miss, _fmt = [], []
-for _f in _glob.glob(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "*.py")) + _glob.glob(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "rm501", "*.py")):
+for _f in _glob.glob(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "*.py")) + _glob.glob(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tasks", "*.py")) + _glob.glob(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "rm501", "*.py")):
     for _n in _ast.walk(_ast.parse(open(_f, encoding="utf-8").read())):
         if isinstance(_n, _ast.Call) and getattr(_n.func, "id", "") == "tr" and _n.args and isinstance(_n.args[0], _ast.Constant):
             _k = _n.args[0].value

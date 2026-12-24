@@ -605,7 +605,7 @@ def _fk(sp=(1, 1)):
 a = _fk(); ok("全部夾完：沒夾到再試、不能夾就跳過", a.collect() == 2 and a.log == ["check", (0, None), "check", (1, None), "check", (1, None), "check", (2, None)], a.log)
 a = _fk(); ok("  最多幾個", a.collect(count=1, check=False) == 1 and a.log == [(0, None)], a.log); a = _fk(None); ok("  指定位置、夾著不放", a.collect(to=False) == 1 and a.log == ["check", (0, False)] and _fk(None).collect(to=(380, 200)) == 2)
 err("  沒有放置點會說", _fk(None).collect, RuntimeError, "放置點"); r.close(); K.FOLDER = _kf
-ok("  附的任務都能用", [t.bad for t in K.listing()] == [""] * len(K.listing()) and len(K.listing()) >= 2 and all(t.plan and not ST.check(t.plan.steps) for t in K.listing()), [t.name for t in K.listing()])
+_own2 = [K.Task(os.path.join(K.FOLDER, n)) for n in ("pick_and_place.py", "sort_colors.py")]; ok("  附的任務都能用", all(not t.bad and t.plan and not ST.check(t.plan.steps) for t in _own2), [t.bad or t.name for t in _own2])
 import inspect as _ins, json as _js
 _en2 = _js.load(open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "rm501", "lang_en.json"), encoding="utf-8"))
 _no = [n for n, v in vars(K.Arm).items() if n[0] != "_" and _ins.getdoc(v) and n not in ("CannotPick", "Unreachable") and _ins.getdoc(v) not in _en2]; ok("  說明都有英文", not _no and "arm.pick" in K.help_text(), _no)

@@ -1,4 +1,4 @@
-"""面板的「任務」分頁：選擇、匯入、執行任務。步驟清單在 step_box.py，任務的寫法在 task.py。"""
+"""面板的「任務」分頁：選擇、匯入、執行任務，和「找物體夾取」。步驟清單在 step_box.py，任務的寫法在 task.py，找物體在 vision_tab.py。"""
 from .lang import tr
 import os
 import subprocess
@@ -17,10 +17,19 @@ F = "Microsoft JhengHei UI"
 
 class TaskTab:
     def __init__(self, panel, box):
-        self.p, self.items, self.lines, self.arm = panel, [], [], None
+        self.p, self.items, self.lines, self.arm, self.picking = panel, [], [], None, False
+        t = tk.Frame(box, bg=CARD)
+        t.pack(fill="x", pady=(4, 0))
+        self.pages = []
+        for k, n in enumerate((tr("任務清單"), tr("找物體夾取"))):
+            b = panel.btn(t, n, lambda k=k: panel.try_(lambda: self.turn(k)), KEY, 11, pady=2)
+            b.pack(side="left", padx=2, ipadx=10)
+            self.pages.append((b, tk.Frame(box, bg=CARD)))
+        panel.vision.finder(self.pages[1][1])
+        box = self.pages[0][1]
         t = tk.Frame(box, bg=CARD)
         t.pack(fill="x", pady=4)
-        for n, f, c in ((tr("新任務"), self.new, GREEN), (tr("匯入"), self.bring, KEY), (tr("改名"), self.rename, KEY), (tr("刪除任務"), self.remove, KEY), (tr("程式碼"), self.edit, KEY),
+        for n, f, c in ((tr("新任務"), self.new, GREEN), (tr("匯入"), self.bring, KEY), (tr("改名"), self.rename, KEY), (tr("刪除任務"), self.remove, "#8a3a3a"), (tr("程式碼"), self.edit, KEY),
                         (tr("開啟資料夾"), self.folder, KEY), (tr("重新整理"), self.scan, KEY)):
             panel.btn(t, n, lambda f=f: panel.try_(f), c, 10, pady=2).pack(side="left", padx=2, ipadx=6)
         b = tk.Frame(box, bg=CARD)
@@ -32,11 +41,29 @@ class TaskTab:
         self.box.pack(side="left", fill="both", expand=True)
         s.configure(command=self.box.yview)
         self.box.bind("<<ListboxSelect>>", lambda e: self.show())
+        self.box.bind("<Delete>", lambda e: panel.try_(self.remove))
         self.note = tk.Label(box, text="", bg=CARD, fg=DIM, font=(F, 10), anchor="nw", justify="left", wraplength=580, height=2)
         self.note.pack(fill="x", pady=(4, 0))
         self.steps = StepBox(self, box)
         self.log = tk.Text(box, height=5, width=40, bg=BG, fg=TXT, relief="flat", font=(F, 10), state="disabled", wrap="word", padx=6, pady=4)
         self.log.pack(fill="x", pady=(4, 0))
+
+        self.turn(0)
+
+    def turn(self, k):
+        """換小分頁：0 任務清單，1 找物體夾取。"""
+        self.picking = k == 1
+        for i, (b, f) in enumerate(self.pages):
+            b.configure(bg=ON if i == k else KEY)
+            f.pack(fill="both", expand=True) if i == k else f.pack_forget()
+        if self.picking:
+            self.p.vision.open()
+            self.p.vision.hint()
+
+    def open(self):
+        """切到「任務」這一頁。"""
+        self.scan()
+        self.turn(int(self.picking))
 
     # ---------- 檔案 ----------
     def scan(self, pick=None, step=None):
@@ -117,6 +144,10 @@ class TaskTab:
             subprocess.Popen(["open" if sys.platform == "darwin" else "xdg-open", K.FOLDER])
 
     # ---------- 執行 ----------
+    def go(self):
+        """下面的「執行」：看著哪一頁就做哪一頁的事。"""
+        self.p.vision.pickup() if self.picking else self.run()
+
     def run(self, only=None):
         """執行選到的任務。only = 只執行第幾行那一步。"""
         p = self.p

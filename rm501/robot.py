@@ -61,6 +61,7 @@ class Robot:
         self.sensor, self.period = [False] * 5, 0.0
         self.fixed = self.watch = self.hit = None   # 自動校正用：固定速度、要看的感測器、觸發時的編碼器
         self.drop, self.other = Dropout(), None
+        self.jam = False                            # 這次斷電只是連線卡住，手臂和位置都沒問題，可以接著做
         self.any, self.by = False, None             # 手腕兩個開關任一個都停、這次碰到的是哪個
         self.grip, self._grip_end = None, None     # True 夾緊 / False 打開 / None 還沒動過
         self._lock, self._stop = threading.RLock(), threading.Event()
@@ -119,6 +120,7 @@ class Robot:
         if bad:
             self.core.fault = tr("%d 號馬達的編碼器斷訊，已斷電。請檢查編碼器接頭和線") % bad
         if dt > C.MAX_GAP:
+            self.jam = not bad
             self.core.fault = tr("控制迴圈中斷 %.2f 秒，電腦或網路太慢") % dt
         self.fb, self.pwm = self.core.step(enc, self.tgt, self.go,
                                           self.fixed or self.speed * self.override, min(dt, 0.05))
@@ -153,7 +155,7 @@ class Robot:
                 return
             if self._stop.is_set():                 # 控制迴圈已經結束，開了也沒有人在控制
                 raise RobotError(tr("連線已經關閉，請重新連線"))
-            self.core.fault = None
+            self.core.fault, self.jam = None, False
             self.fb = counts_to_deg(self.hw.read())
             self.core.sync(self.fb)
             self.tgt, self.go = list(self.fb), False

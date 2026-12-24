@@ -21,10 +21,10 @@ def block(x, y, a, b, turn, h):
 
 
 class Places:
-    """spot = {顏色: (x, y)}，put = {顏色: [已經放在那裡的物體]}。file=None 不存檔 (模擬)。"""
+    """spot = {顏色: (x, y)}，put = {顏色: [已經放在那裡的物體]}。file=None 不讀也不存 (練習)，keep=False 只讀不存。"""
 
-    def __init__(self, file=None):
-        self.file, self.spot, self.put = file, {}, {}
+    def __init__(self, file=None, keep=True):
+        self.file, self.keep, self.spot, self.put = file, keep, {}, {}
         if not file or not os.path.exists(file):
             return
         try:
@@ -38,7 +38,7 @@ class Places:
             raise ValueError(tr("放置點的檔案讀不懂，請刪掉 %s 重新設定 (%s)") % (file, e))
 
     def save(self):
-        if not self.file:
+        if not self.file or not self.keep:
             return
         out = {}
         for n, c in zip(NAMES, COLORS):

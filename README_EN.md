@@ -157,10 +157,12 @@ Push each axis slowly by hand. It records the angle where each sensor triggers a
 
 1. Finish C first and confirm every axis moves in the right direction
 2. Sensors marked `rough` in `homing.json` only have approximate positions. The first time, align the arm **exactly** to its marks and zero it with "Origin", then press "Auto cal": the arm touches the sensors itself and records them without changing the origin
-3. For later calibrations: turn the motor off and put the arm **roughly** in the home pose (within 10°)
+3. For later calibrations: turn the motor off and set the upper arm and forearm **roughly** upright (within 10°). The wrist height does not matter, it searches down for its switch by itself (up to 30°)
 4. Turn motor power on, keep **someone at the physical E-stop**, and press "Auto cal"
 
-One axis moves at a time: go to 15° before the trigger → touch the sensor at 2°/s → back off 3° → touch twice more at 0.5°/s → compute the origin → go home. It stops if the two touches differ by more than 0.5°, if the sensor is not found within 10° extra travel, or if the sensor stays on. **It never drives into the mechanical stops.** Accuracy depends on how well the arm was aligned by hand in B2. It also works in simulation, with a made-up origin error for practice. **Not yet tested on the real arm.**
+One axis moves at a time: go to 15° before the trigger → touch the sensor at 2°/s → back off 3° → touch twice more at 0.5°/s → compute the origin → go home. It stops if the two touches differ by more than 0.5°, if the sensor is not found within 10° extra travel, or if the sensor stays on. With working switches it does not drive into the mechanical stops; if the wrist switch is dead, the wrist reaches its stop and the power is cut once it is 2° behind. Accuracy depends on how well the arm was aligned by hand in B2. It also works in simulation, with a made-up origin error for practice.
+
+The link between the PC and the controller sometimes stalls (0.2 ~ 0.3 s seen on the real arm) and the motors are cut. During calibration it **counts down 5 seconds and then continues by itself from that axis**, up to 3 times; keep away while it counts, and press "E-STOP" or Esc to abort. After a stop halfway, pressing "Auto cal" again continues from where the arm is, without posing it again.
 
 **D. Building tasks**
 
@@ -274,14 +276,16 @@ The hand camera is a Basler acA1440-220uc (USB 3.0); the outside camera is an ac
 1. Install Basler **pylon** (includes drivers) and plug the hand camera into a USB 3.0 port
 2. Connect the outside camera with a network cable and use pylon IP Configurator to put it on the same subnet as the PC's network card
 3. `python -m pip install pypylon numpy`
-4. **Close pylon Viewer and MATLAB**, then run `python 3_camera.py`
+4. **Close pylon Viewer, MATLAB and LabVIEW**, then run `python 3_camera.py`
+
+On a computer that has LabVIEW, the USB camera may belong to the NI driver, and pylon cannot see it. The program then reads it through NI-IMAQdx by itself: **no driver change needed**, and LabVIEW keeps working. Cameras start with automatic exposure, and get their old settings back when closed
 
 You can view images, adjust exposure, focus and save photos (in `photos`). To grab one image in Python:
 
 ```python
 import time
 from rm501 import camera
-cam = camera.Camera(camera.find()["hand"])   # "hand" on the arm, "out" outside
+cam = camera.start(camera.find()["hand"])    # "hand" on the arm, "out" outside
 while cam.frame is None and not cam.error:
     time.sleep(0.05)
 image = cam.frame                            # numpy array, height x width x RGB
@@ -299,12 +303,19 @@ cam.close()
 
 This step finds the lens's own focal length and distortion. Do it once for each camera. For the camera's position relative to the arm, see the next section.
 
-## Coordinate conversion ("Cameras" tab in the panel)
+## Coordinate conversion and picking ("Cameras" and "Tasks" tabs in the panel)
 
-Turns points in the picture into arm X, Y, Z. The outside camera (eye-to-hand) finds objects; the arm camera (eye-in-hand) moves in and measures again. **Tested in simulation only, not on the real machine yet.** Open the tab in simulation to practice without cameras.
+Turns points in the picture into arm X, Y, Z. The outside camera (eye-to-hand) finds objects; the arm camera (eye-in-hand) moves in and measures again. **Tested in simulation only, not on the real machine yet.** Simulation starts with practice pictures drawn by the computer, so no cameras are needed.
+
+**Seeing the real cameras**: press "Connect cameras" on the "Cameras" tab. This works in simulation too, with the motors off. The arm is simulated then, so the program does not know where the real arm is: you can only watch and find objects with the outside camera. To calculate coordinates or measure with the arm camera, press "Connect" to connect the real arm first
+
+**The "Cameras" tab** is only about the cameras:
 
 1. **Prepare**: zero or auto-calibrate the arm first. Press "Connect cameras". If a lens is not calibrated yet, press "Lens cal"; both cameras need it
 2. **Coords**: lay the board flat on the table, 35 ~ 48 cm in front of the arm and in view of the outside camera, then do not move it. Press "Auto shoot"; the arm takes photos from 14 poses. Then press "Calculate". You can also move the arm yourself and press "Shoot here" at each pose, at least 8 photos
+
+**"Find & pick" on the "Tasks" tab** ("Run" at the bottom does the same as "Pick it up"):
+
 3. **Find**: enter the object height, press "Empty table", put the objects down, press "Find objects". Click the left picture to choose another object. Partly visible objects do not count. If the object moves, press "Track", wait until it stops, then press "Stop tracking"
 4. **Confirm**: press "Check with arm cam". The arm camera moves over, measures again and shows the difference between the two cameras in mm. The blue boxes in the picture show where the two fingers go; "Next grip" switches to another way. 
 5. **Pick**: once an object is found, the program works out the whole path: from where the arm is now to just in front of the object, straight in, grip, straight back. If going directly would hit the table or something nearby, it lifts first. The path is the blue line in "3D View". Press "Pick it up" to run it (it asks before moving); "Move near" only goes to the front of the object, "Add to program" writes the whole path into the program. **The program cannot see or avoid things outside the camera picture; look before it moves**

@@ -93,6 +93,7 @@ class Spots:
         """指尖現在的正下方就是放置點。"""
         self.p.idle()
         self.v.arm_ok()
+        self.v.posed()
         if not self.p.sure():
             return
         x, y = fk(self.p.r.fb)[:2]
@@ -141,7 +142,7 @@ class Spots:
     def read(self):
         """手臂不動，兩台鏡頭現在看得到的標籤。"""
         v = self.v
-        use = [r for r in ("out", "hand") if r in v.cams and v.lens.get(r) and v.cal and (r == "hand" or v.cal["out"])]
+        use = [r for r in ("out", "hand") if r in v.cams and v.lens.get(r) and v.cal and (not v.blind if r == "hand" else v.cal["out"])]
         v.need_cal(*(use or ["hand"]))
         box = []
 

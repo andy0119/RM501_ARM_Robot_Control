@@ -348,9 +348,9 @@ class Arm:
         self._alive()
         if not self._v:
             raise RuntimeError(tr("這裡沒有鏡頭可以用"))
-        self._v.usable(*roles)
+        self._v.usable(*roles, pose=cal)
         if cal and not self._v.cal:
-            raise RuntimeError(tr("還沒算座標，請先在「鏡頭」做「1 算座標」"))
+            raise RuntimeError(tr("還沒算座標，請先在「鏡頭」做「算座標」"))
         return self._v
 
     def photo(self, camera="out"):
@@ -400,7 +400,7 @@ class Arm:
             seen = [t for t in self.find(color, height) if t.tries < 2 and not any(t.near(s) for s in skip)]
             todo = [t for t in seen if to is not None or self.spot(t.color)]
             if len(todo) < len(seen) and not told:
-                told = tr("還沒設定放置點，所以不夾：%s。在「鏡頭」按「放置點」設定") % tr("、").join(sorted({t.color for t in seen if t not in todo}))
+                told = tr("還沒設定放置點，所以不夾：%s。在「任務」的「找物體夾取」按「放置點」設定") % tr("、").join(sorted({t.color for t in seen if t not in todo}))
                 if not todo and not done:
                     raise RuntimeError(told)
                 self.say(told)

@@ -46,6 +46,7 @@ class Panel:
     def attach(self, cam):
         self.cam = cam
         self.head.configure(text=tr("%s　%s") % (self.title, cam.model))
+        self.auto.set(True)                 # 剛接上時是自動曝光
         self.exp.set(round(cam.exposure(), 1))
 
     def set_exp(self, v):
@@ -151,7 +152,7 @@ class App:
         for p in self.panels:
             if p.role in found:
                 try:
-                    p.attach(K.Camera(found[p.role]))
+                    p.attach(K.start(found[p.role]))
                     continue
                 except Exception as e:
                     p.info.configure(text=tr("開不起來。先關掉 pylon Viewer 或 MATLAB，同一台相機不能兩邊同時用\n%s") % str(e)[:200], fg=BAD)

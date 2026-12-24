@@ -7,7 +7,7 @@ import json
 import os
 import time
 from . import config as C
-from .core import deg_to_counts
+from .core import counts_to_deg, deg_to_counts
 from .kinematics import check_clearance, check_limits
 from .sensors import coords
 
@@ -28,6 +28,8 @@ WIDE, SAME = 30.0, 4.0                  # 觸發範圍最寬幾度 (真機約 19
 ALIGNED = 1.5               # 找 A5 前，A4 和上次對準的位置最多差幾度；差太多代表歸零時沒對準，A5 也不可信
 WRIST = 3.0                 # 手腕摩擦大，第一次碰最快幾度/秒，太快會跟不上而斷電 (真機遇過)
 AGREE = 0.5                 # 兩次慢碰的位置最多差幾度
+FIND = 30.0                 # 手腕沒有擺好時，最多往下找幾度。開關沒訊號時會頂到底，誤差超過 2 度就斷電
+AGAIN, REST = 3, 5          # 連線卡住而斷電時，最多接著做幾次、先等幾秒讓人離開
 
 # 每個角度增加 1 度時，A1~A5 各變幾度。4、5 號馬達在差動機構上，轉一顆會同時動到 A4 和 A5
 UNIT = {"A%d" % (i + 1): [float(i == j) for j in range(5)] for i in range(5)}
@@ -98,8 +100,8 @@ def forget(k):
 
 
 class Homing:
-    def __init__(self, robot, table, stopped=lambda: False, say=lambda t: None, real=True):
-        self.r, self.table, self.stopped, self.say, self.real = robot, table, stopped, say, real
+    def __init__(self, robot, table, stopped=lambda: False, say=lambda t: None, real=True, margin=MARGIN):
+        self.r, self.table, self.stopped, self.say, self.real, self.margin = robot, table, stopped, say, real, margin
         self.fast, self.travel = FAST, TRAVEL
 
     def _go(self, q, speed, watch=None, trace=None):
@@ -112,7 +114,7 @@ class Homing:
                 raise HomingError(tr("已停止"))
             check_clearance(r.core.ref, q)
             r.fixed, r.watch, r.hit, r.other = speed, watch, None, None
-            r.core.loose, r.core.follow = MARGIN + 1, None if watch is None else 3.0 if watch < 3 or r.any else 2.0
+            r.core.loose, r.core.follow = self.margin + 1, None if watch is None else 3.0 if watch < 3 or r.any else 2.0
             r.core.plan(q)
             r.tgt, r.go, r.core.moving = list(q), True, True
         still = 0
@@ -146,7 +148,7 @@ class Homing:
     def _axis(self, i, e, learn=False):
         r, name, d = self.r, e["coord"], e["dir"]
         near = at(e["pose"], name, e["angle"] - d * BEFORE)
-        far = at(e["pose"], name, e["angle"] + d * MARGIN)
+        far = at(e["pose"], name, e["angle"] + d * self.margin)
         check_clearance(near, far)          # 出發前就先確認整段都安全
         if i > 2:       # 手腕兩顆馬達要一起動，另一個開關先碰到時不能讓 FPGA 切掉它的馬達
             self._remove(7 - i, True)
@@ -159,7 +161,7 @@ class Homing:
         for v in (self.fast, SLOW, SLOW):
             hit = self._go(far, v / C.VMAX[i], i)
             if hit is None:
-                raise HomingError(tr("走到底都沒有碰到感測器 %d。原點可能差超過 %.0f 度，或感測器沒有訊號") % (i + 1, MARGIN))
+                raise HomingError(tr("走到底都沒有碰到感測器 %d。原點可能差超過 %.0f 度，或感測器沒有訊號") % (i + 1, self.margin))
             got.append(coords(hit)[name])
             # 觸發時控制迴圈已經開啟略過，否則 FPGA 斷電，這一軸退不開
             self._go(at(r.command(), name, got[-1] - d * BACK), self.fast / C.VMAX[i])
@@ -262,6 +264,54 @@ class Homing:
                 for i in range(5):
                     r.hw.remove[i].write(bool(C.IGNORE_SENSOR[i]))
         return res
+
+
+def wrist(table):
+    """手腕開關就在原點旁邊的話回傳它的編號：手腕不用先擺好，自己往下找得到。"""
+    return next((k for k in ("5", "4") if k in table and table[k]["coord"] == "A4" and not table[k].get("rough")
+                 and abs(table[k]["angle"] - C.HOME_POSE[3]) < MARGIN), None)
+
+
+def _again(r, stopped, say):
+    """連線卡住，馬達已經自動斷電。等幾秒再出力，手臂停在原地。"""
+    for n in range(REST, 0, -1):
+        say(tr("連線卡住，馬達已自動斷電。%d 秒後接著校正，請離開手臂") % n)
+        t = time.monotonic() + 1
+        while time.monotonic() < t and not stopped():
+            time.sleep(0.05)
+    with r._lock:                       # 和面板的「斷電」同一個鎖：按了斷電就不會再開
+        if stopped():
+            raise HomingError(tr("已停止"))
+        r.enable()
+
+
+def calibrate(r, table, stopped=lambda: False, say=lambda t: None, real=True, find=False):
+    """整套校正，馬達要先開著。find=True：手腕沒有擺好，先往下找開關。連線卡住而斷電時，倒數後從那一軸接著做。
+    回傳 [(角度名稱, 總共修正了幾度)]。結束時手臂在原點姿勢，馬達開著。"""
+    todo, k = [((k,), MARGIN) for k in sorted(table) if k != "A5" and not (k == "5" and "A5" in table)], wrist(table)
+    if "A5" in table:                   # 找 A5 之前，A4 要剛用 5 號開關校正過，所以一起做
+        todo.append((("5", "A5"), MARGIN))
+    if find and k:
+        todo.insert(0, ((k,), FIND))
+    was, tries = list(r.hw.offset), 0
+    for keys, margin in todo:
+        while True:
+            with r._lock:
+                for i, on in enumerate(r.hw.sensors()):
+                    if on:              # 停在壓著開關的地方，要先略過才退得開
+                        r.hw.remove[i].write(True)
+            try:
+                if margin == FIND:
+                    say(tr("自動校正：手腕往下找開關"))
+                Homing(r, {k: table[k] for k in keys if k in table}, stopped, (lambda t: None) if margin == FIND else say, real, margin).run()
+                break
+            except HomingError:
+                if not r.jam or stopped() or tries == AGAIN:
+                    raise
+            tries += 1
+            _again(r, stopped, say)
+    left = missing(table)
+    return [("A%d" % (i + 1), b - a) for i, (a, b) in enumerate(zip(counts_to_deg(was), counts_to_deg(r.hw.offset))) if "A%d" % (i + 1) not in left]
 
 
 def missing(table):

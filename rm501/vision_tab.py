@@ -1,5 +1,5 @@
-"""面板的「鏡頭」分頁：拍校正板算座標、外面鏡頭找物體、手臂鏡頭靠近確認。計算在 handeye.py。
-   模擬時用電腦畫的桌面練習。手臂要動的時候都會先問。"""
+"""面板的「鏡頭」分頁 (接上鏡頭、算座標) 和「任務」裡的「找物體夾取」。計算在 handeye.py。
+   模擬時先用電腦畫的桌面練習，也可以接上真的鏡頭看。手臂要動的時候都會先問。"""
 from .lang import tr
 import os
 import re
@@ -16,6 +16,7 @@ from .kinematics import fk, route
 BG, CARD, KEY, ON, GREEN, TXT, DIM, AMBER, BAD = "#1c2127", "#272e36", "#3a4550", "#e8812a", "#2e9e5b", "#eef2f5", "#93a1ae", "#e0a526", "#ff8f8f"
 F = "Microsoft JhengHei UI"
 ROLES = ("out", "hand")
+NAME = {"out": tr("外面鏡頭"), "hand": tr("手臂鏡頭")}
 RATES = (10, 15, 30, 60)                    # 追蹤時可以選的每秒張數
 STILL = .003                                # 移動得比這慢就當成停著 (m/s)
 FAR = 10.0                                  # 兩台鏡頭看到的位置差超過幾 mm 要提醒
@@ -26,7 +27,7 @@ class VisionTab:
         """手臂鏡頭沒有看到物體。"""
 
     def __init__(self, panel, box):
-        self.p, self.box, self.H = panel, box, None
+        self.p, self.H = panel, None
         self.cams, self.lens, self.room = {}, {}, None
         self.shots, self.outs = [], []
         self.cal, self.empty, self.found, self.sel, self.good = None, None, [], None, None
@@ -36,46 +37,60 @@ class VisionTab:
         self.places, self.drop, self.way_drop, self.more, self.spots = None, None, [], [], None       # 放置點、放下的姿勢、去放的路徑
         self.fps, self.follow, self.stat, self.moving = C.TRACK_FPS, None, (0.0, 0.0, 0.0), 0.0
         self.draws, self.due, self.imgs, self.ready, self.later = {}, 0.0, {}, False, []
-        btn, row = panel.btn, self.row
-        v = tk.Frame(box, bg=CARD)
-        v.pack(fill="x", pady=(2, 0))
-        self.head, self.cv = {}, {}
-        for r, n in (("out", tr("外面鏡頭")), ("hand", tr("手臂鏡頭"))):
-            f = tk.Frame(v, bg=CARD)
-            f.pack(side="left", padx=2)
-            self.head[r] = tk.Label(f, text=n, bg=CARD, fg=ON, font=(F, 10, "bold"), anchor="w")
-            self.head[r].pack(fill="x")
-            self.cv[r] = tk.Canvas(f, width=290, height=217, bg="#0d1014", highlightthickness=0)
-            self.cv[r].pack()
-        self.cv["out"].bind("<Button-1>", self.click)
-        self.num = row(tr("準備"))
+        self.sets = []                      # [(哪一頁, {角色: 標題}, {角色: 畫面})]，兩頁都有畫面，只更新看得到的那一頁
+        self.eyes(box)
+        self.num = self.row(tr("準備"))
         self.link = self.add(tr("接上鏡頭"), self.connect, GREEN)
         self.add(tr("鏡頭校正"), self.open_lens)
         self.add(tr("安裝套件"), self.install)
-        self.speed = self.add("%d fps" % self.fps, self.next_rate)
-        self.count = row(tr("1 算座標"))
+        self.count = self.row(tr("算座標"))
         for t, f, c in ((tr("拍這個姿勢"), self.shoot, KEY), (tr("自動拍"), self.auto, GREEN), (tr("計算"), self.solve, GREEN), (tr("重來"), self.reset, KEY)):
             self.add(t, f, c)
-        self.where = row(tr("2 找物體"))
+        self.note = self.words(box)
+
+    def finder(self, box):
+        """「任務」裡的「找物體夾取」。"""
+        self.page = box
+        self.eyes(box)
+        self.sets[1][2]["out"].bind("<Button-1>", self.click)
+        self.where = self.row(tr("1 找物體"))
         tk.Label(self.line, text=tr("高度 mm"), bg=CARD, fg=DIM, font=(F, 10)).pack(side="left", padx=(2, 2))
         self.tall = tk.StringVar(value="24")
-        panel.entry(self.line, self.tall, 5).pack(side="left")
+        self.p.entry(self.line, self.tall, 5).pack(side="left")
         self.add(tr("拍空桌面"), self.shoot_empty)
         self.color = self.add("", self.ask_color)
         self.choose_color(None)
         self.add(tr("找物體"), self.search, GREEN)
         self.chase = self.add(tr("追蹤"), self.toggle_follow)
-        row(tr("3 確認"))
+        self.speed = self.add("%d fps" % self.fps, self.next_rate)
+        self.row(tr("2 確認"))
         self.add(tr("手臂鏡頭確認"), self.confirm, GREEN)
-        row(tr("4 夾取"))
+        self.row(tr("3 夾取"))
         for t, f, c in ((tr("換夾法"), self.next_way, KEY), (tr("移到前面"), self.above, KEY), (tr("放置點"), self.open_spots, KEY), (tr("去夾"), self.pickup, GREEN), (tr("寫進程式"), self.write, KEY)):
             self.add(t, f, c)
-        self.note = tk.Label(box, text="", bg=CARD, fg=TXT, font=(F, 10), anchor="nw", justify="left", wraplength=580)
-        self.note.pack(fill="both", expand=True, padx=4, pady=4)
+        self.news = self.words(box)
 
     # ---------- 畫面 ----------
+    def eyes(self, box):
+        """兩台鏡頭的畫面。"""
+        v, head, cv = tk.Frame(box, bg=CARD), {}, {}
+        v.pack(fill="x", pady=(2, 0))
+        for r in ROLES:
+            f = tk.Frame(v, bg=CARD)
+            f.pack(side="left", padx=2)
+            head[r] = tk.Label(f, text=NAME[r], bg=CARD, fg=ON, font=(F, 10, "bold"), anchor="w")
+            head[r].pack(fill="x")
+            cv[r] = tk.Canvas(f, width=290, height=217, bg="#0d1014", highlightthickness=0)
+            cv[r].pack()
+        self.sets.append((box, head, cv))
+
+    def words(self, box):
+        n = tk.Label(box, text="", bg=CARD, fg=TXT, font=(F, 10), anchor="nw", justify="left", wraplength=580)
+        n.pack(fill="both", expand=True, padx=4, pady=4)
+        return n
+
     def row(self, name):
-        f = self.line = tk.Frame(self.box, bg=CARD)
+        f = self.line = tk.Frame(self.sets[-1][0], bg=CARD)
         f.pack(fill="x", pady=(4, 0))
         tk.Label(f, text=name, bg=CARD, fg=ON, font=(F, 11, "bold"), width=8, anchor="w").pack(side="left")
         s = tk.Label(f, text="", bg=CARD, fg=DIM, font=(F, 10), anchor="e")
@@ -88,18 +103,29 @@ class VisionTab:
         return b
 
     def tell(self, text, color=TXT):
+        """「鏡頭」那一頁下面的說明。"""
         self.note.configure(text=text, fg=color)
 
-    def open(self):
-        """第一次切到這一頁：載入計算程式，模擬時直接接上練習用的鏡頭。"""
-        if self.ready:
+    def show(self, text, color=TXT):
+        """「找物體夾取」下面的說明。"""
+        self.news.configure(text=text, fg=color)
+
+    def hint(self):
+        """打開「找物體夾取」時，先說要做什麼。"""
+        if self.found or self.follow:
             return
+        t = (tr("還沒接上鏡頭，請先到「鏡頭」按「接上鏡頭」") if not self.cams else tr("還沒算座標，請先在「鏡頭」做「算座標」") if not self.cal else
+             tr("填物體高度，先拿走物體按「拍空桌面」，再放上物體按「找物體」"))
+        self.show(t, TXT if self.cams and self.cal else AMBER)
+
+    def open(self):
+        """切到這一頁：第一次先載入計算程式。模擬時先接上練習用的鏡頭。"""
         self.load()
-        self.ready = True
-        if self.p.sim:
-            self.connect()
-        else:
+        if self.p.sim and not self.cams:
+            self.practice()
+        if not self.ready and not self.p.sim:
             self.tell(tr("先按「接上鏡頭」。每台鏡頭第一次都要先做「鏡頭校正」"))
+        self.ready = True
 
     def load(self):
         if self.H is None:
@@ -109,10 +135,34 @@ class VisionTab:
                 raise RuntimeError(tr("還沒安裝影像套件，請按「安裝套件」(%s)") % e)
             import cv2
             cv2.setNumThreads(2)            # 留一點電腦速度給手臂的控制迴圈
-            from . import places
-            self.places = places.Places(None if self.p.sim else places.FILE)        # 模擬的不存檔
-            self.H, self.cal = handeye, None if self.p.sim else handeye.load()
+            self.H = handeye
+            self.use(None)
         return self.H
+
+    def use(self, room):
+        """換成練習鏡頭 (room) 或真鏡頭 (None)。座標、放置點、照片都是各自的，不能混在一起。"""
+        from . import places
+        self.room, self.cams, self.lens = room, {}, {}
+        self.cal = None if room else self.H.load()
+        self.places = places.Places(None if room else places.FILE, keep=not self.p.sim)        # 手臂是模擬的，就不改存檔
+        self.shots, self.outs, self.empty = [], [], None
+        self.found, self.near, self.sel, self.good, self.ways, self.way_there, self.why = [], [], None, None, [], [], ""
+
+    def practice(self):
+        """接上練習用的鏡頭：電腦畫的桌面。"""
+        room = self.load().Room()
+        self.use(room)
+        self.cams, self.lens = {r: SimCam(room, r, self.p) for r in ROLES}, dict(room.cams)
+        self.tell(tr("這是電腦畫的練習畫面。要看真的鏡頭就按「接上鏡頭」，手臂不用接，馬達也不用開。\n要練習的話，按「自動拍」讓手臂換姿勢拍校正板，再按「計算」"))
+
+    @property
+    def blind(self):
+        """鏡頭是真的，手臂是模擬的：不知道真的手臂在哪裡，所以也不知道手臂鏡頭在哪裡。"""
+        return self.p.sim and not self.room
+
+    def posed(self):
+        if self.blind:
+            raise RuntimeError(tr("現在的手臂是模擬的，不知道真的手臂在哪裡。請先按上方「連線」接上真機，馬達可以不用開"))
 
     def tick(self):
         """由面板定時呼叫。只有這一頁開著才更新畫面。出錯不能影響面板其他部分。"""
@@ -122,33 +172,37 @@ class VisionTab:
             self.draw()
         except Exception as e:
             self.tell(str(e), BAD)
+            self.show(str(e), BAD)
 
     def draw(self):
-        now = time.monotonic()
-        if not self.ready or not self.box.winfo_ismapped() or now < self.due:
+        now, on = time.monotonic(), next((k for k in self.sets if k[0].winfo_ismapped()), None)
+        if not self.ready or not on or now < self.due:
             return
         self.due = now + (.6 if self.room else .15)
+        self.num.configure(text=tr("模擬鏡頭") if self.room else "")
         self.count.configure(text=tr("手臂 %d 張、外面 %d 張") % (len(self.shots), len(self.outs)) + (tr("　已算好") if self.cal else ""),
                              fg="#5fd38d" if self.cal else DIM)
         if self.follow:
             self.show_follow()
         for r in ROLES:
-            c, cv = self.cams.get(r), self.cv[r]
-            if not c:
-                continue
-            img = c.view() if self.room else c.frame
+            c, cv = self.cams.get(r), on[2][r]
+            on[1][r].configure(text=(tr("%s　模擬畫面") if self.room else tr("%s　實際畫面") if c else "%s") % NAME[r], fg=AMBER if self.room else ON)
+            img = None if not c else c.view() if self.room else c.frame
             if img is None or not self.room and c.error:
                 cv.delete("all")
-                cv.create_text(145, 108, text=(not self.room and c.error) or tr("等待影像…"), fill=AMBER, width=270)
+                cv.create_text(145, 108, text=tr("還沒接上") if not c else (not self.room and c.error) or tr("等待影像…"), fill=AMBER, width=270)
                 continue
-            self.paint(r, img)
+            self.paint(r, img, cv, on is self.sets[1])
 
-    def paint(self, r, img):
+    def paint(self, r, img, cv, marks):
+        """marks = 要不要畫出找到的物體。"""
         from .camera import ppm, shrink
-        cv, k = self.cv[r], min(290 / img.shape[1], 217 / img.shape[0])
+        k = min(290 / img.shape[1], 217 / img.shape[0])
         self.imgs[r] = tk.PhotoImage(data=ppm(shrink(img, 290, 217)))
         cv.delete("all")
         cv.create_image(0, 0, image=self.imgs[r], anchor="nw")
+        if not marks:
+            return
         if r == "out":
             for i, t in enumerate(self.found):
                 col = "#39ff88" if t is self.sel else "#ffd23c"
@@ -167,20 +221,16 @@ class VisionTab:
 
     # ---------- 準備 ----------
     def connect(self):
+        """接上真的鏡頭，再按一次放開。模擬手臂時也可以接。"""
         self.p.idle()
         if self.cams and not self.room:
             self.release()
+            if self.p.sim:
+                self.practice()
             return
-        H = self.load()
-        if self.p.sim:                      # 手臂是模擬的，鏡頭也要是模擬的，座標才對得起來
-            self.room = H.Room()
-            self.cams, self.lens = {r: SimCam(self.room, r, self.p) for r in ROLES}, dict(self.room.cams)
-            self.num.configure(text=tr("模擬鏡頭"))
-            self.tell(tr("這是練習。按「自動拍」讓手臂換姿勢拍校正板，再按「計算」"))
-            return
+        self.load()
         self.p.close_cams()
-        self.lens = {r: H.lens(r) for r in ROLES}
-        box = {}
+        box, bad = {}, []
 
         def go():
             from . import camera
@@ -188,16 +238,17 @@ class VisionTab:
             for r in ROLES:
                 if r in found:
                     try:
-                        box[r] = camera.Camera(found[r])
+                        box[r] = camera.start(found[r])
                     except Exception as e:
-                        box["bad"] = tr("相機開不起來，請先關掉 pylon Viewer、MATLAB 或 3_camera.py (%s)") % str(e)[:80]
+                        bad.append(tr("%s開不起來，請先關掉 LabVIEW、NI MAX、pylon Viewer、MATLAB 或 3_camera.py (%s)") % (NAME[r], str(e)[:80]))
+                else:
+                    bad.append(tr("找不到%s，請檢查線和供電") % NAME[r])
 
         def done():
-            bad = box.pop("bad", None)
             self.later.append(lambda: self.attach(box))
             if not box:
-                raise RuntimeError(bad or tr("找不到相機，請按上方「連線」檢查"))
-            return bad or tr("鏡頭已接上")
+                raise RuntimeError("\n".join(bad))
+            return "　".join(bad) or tr("鏡頭已接上")
         self.p.work(tr("連接相機中…"), go, done)
 
     def attach(self, box):
@@ -205,12 +256,17 @@ class VisionTab:
             for c in box.values():
                 c.close()
             return
-        self.cams = box
         if not box:
             return
+        if self.room:
+            self.use(None)
+        self.cams, self.lens, self.empty = box, {r: self.H.lens(r) for r in ROLES}, None
         self.link.configure(text=tr("放開鏡頭"))
-        need = [n for r, n in (("out", tr("外面鏡頭")), ("hand", tr("手臂鏡頭"))) if r in box and not self.lens[r]]
-        self.tell(tr("還沒做鏡頭校正：%s。按「鏡頭校正」，每台大約拍 15 張") % tr("、").join(need) if need else tr("把校正板平放在桌上，兩台鏡頭都要看得到，之後不要再動它"), AMBER if need else TXT)
+        need = [NAME[r] for r in ROLES if r in box and not self.lens[r]]
+        self.tell(tr("還沒做鏡頭校正：%s。按「鏡頭校正」，每台大約拍 15 張") % tr("、").join(need) if need else
+                  tr("鏡頭是真的，手臂還是模擬的，所以現在只能看畫面、用外面鏡頭找物體。\n要算座標就先按上方「連線」接上真機，馬達可以不用開") if self.blind else
+                  tr("把校正板平放在桌上，兩台鏡頭都要看得到，之後不要再動它"), AMBER if need else TXT)
+        self.hint()
 
     def release(self):
         """放開相機，讓別的視窗可以用。"""
@@ -257,18 +313,20 @@ class VisionTab:
         self.open()
         self.usable(*roles)
 
-    def usable(self, *roles):
-        """這幾台鏡頭現在能不能用。任務在背景執行時也會用到，所以不能碰視窗。"""
+    def usable(self, *roles, pose=True):
+        """這幾台鏡頭現在能不能用。任務在背景執行時也會用到，所以不能碰視窗。pose=False：只要照片，不用知道手臂在哪裡。"""
         if not self.ready or self.H is None:
             raise RuntimeError(tr("鏡頭還沒準備好，請先打開「鏡頭」那一頁"))
         if roles != ("out",):               # 外面鏡頭不用管手臂在哪裡，馬達斷電、底板模式都能拍
             self.arm_ok()
         for r in roles:
-            n = tr("外面鏡頭") if r == "out" else tr("手臂鏡頭")
+            n = NAME[r]
             if r not in self.cams:
                 raise RuntimeError(tr("%s還沒接上，請按「接上鏡頭」") % n)
             if not self.lens.get(r):
                 raise RuntimeError(tr("%s還沒做鏡頭校正，請按「鏡頭校正」") % n)
+            if pose and r == "hand":
+                self.posed()
 
     def snap(self, role):
         """拍一張新的 (不是剛才留下來的)。"""
@@ -387,6 +445,7 @@ class VisionTab:
 
     def solve(self):
         self.p.idle()
+        self.posed()
         self.unfollow()
         H, box = self.load(), []
 
@@ -417,7 +476,7 @@ class VisionTab:
     def need_cal(self, *roles):
         self.need(*roles)
         if not self.cal:
-            raise RuntimeError(tr("還沒算座標，請先做「1 算座標」"))
+            raise RuntimeError(tr("還沒算座標，請先在「鏡頭」做「算座標」"))
 
     def shoot_empty(self):
         self.need("out")
@@ -427,8 +486,22 @@ class VisionTab:
             self.places.put.clear()
 
         def go():
+            if not self.room:
+                self.settle(self.cams["out"])
             self.empty = self.H.Small(self.snap("out"))
         self.p.work(tr("拍照中"), go, tr("已記住空桌面。放上物體後按「找物體」。拍的時候手臂不要擋到畫面"))
+
+    def settle(self, c):
+        """等自動曝光調好就固定住。之後是和空桌面相減來找物體，亮度變了會看錯。"""
+        c.auto(True)
+        old = 0.0
+        for _ in range(12):
+            time.sleep(.3)
+            now = c.exposure()
+            if abs(now - old) < .03 * now:
+                break
+            old = now
+        c.auto(False)
 
     def search(self):
         self.need_cal("out")
@@ -519,7 +592,7 @@ class VisionTab:
     def ask_color(self):
         """選要夾什麼顏色的選單。"""
         self.p.idle()
-        m = tk.Menu(self.box, tearoff=0, bg=KEY, fg="white", activebackground=ON, font=(F, 12))
+        m = tk.Menu(self.page, tearoff=0, bg=KEY, fg="white", activebackground=ON, font=(F, 12))
         for n in (None,) + self.load().COLORS:
             m.add_command(label=n or tr("都可以 (夾最大的)"), command=lambda n=n: self.p.try_(lambda: self.pick_color(n)))
         m.tk_popup(self.color.winfo_rootx(), self.color.winfo_rooty() + self.color.winfo_height())
@@ -548,7 +621,7 @@ class VisionTab:
 
     def list(self):
         if not self.found:
-            self.tell(tr("沒有找到完整的物體。只露出一部分的不算。先拿走物體按「拍空桌面」會比較準"), AMBER)
+            self.show(tr("沒有找到完整的物體。只露出一部分的不算。先拿走物體按「拍空桌面」會比較準"), AMBER)
             return
         say = lambda t: "X %.0f  Y %.0f  %.0f x %.0f mm  %.0f°" % (t.x * 1000, t.y * 1000, *t.size, t.angle)
         show = sorted(enumerate(self.found), key=lambda k: (k[1] is not self.sel, k[0]))[:3]        # 選到的一定要列出來
@@ -571,7 +644,7 @@ class VisionTab:
             t += tr("\n不能夾：%s") % self.why
         if not self.sel:
             t += "\n" + self.missing()
-        self.tell(t, AMBER if not self.sel or self.good and self.gap() > FAR else TXT)
+        self.show(t, AMBER if not self.sel or self.good and self.gap() > FAR else TXT)
 
     def gap(self):
         return ((self.good.x - self.sel.x) ** 2 + (self.good.y - self.sel.y) ** 2) ** .5 * 1000
@@ -778,9 +851,9 @@ class VisionTab:
 
         def done():
             if d:
-                self.later.append(lambda: (self.spots and self.spots.fill(), self.tell(tr("%s色的放好了，那裡有 %d 個。要夾下一個就再按「找物體」") % (color, len(self.places.put[color])))))
+                self.later.append(lambda: (self.spots and self.spots.fill(), self.show(tr("%s色的放好了，那裡有 %d 個。要夾下一個就再按「找物體」") % (color, len(self.places.put[color])))))
             else:
-                self.later.append(lambda: self.tell(tr("夾好了，停在物體原本位置的前面。先移到要放的地方，按「FALSE 打開」，再夾下一個")))
+                self.later.append(lambda: self.show(tr("夾好了，停在物體原本位置的前面。先移到要放的地方，按「FALSE 打開」，再夾下一個")))
             return tr("路徑完成")
         p.view.trail.clear()
         p.work(tr("去夾物體"), self.fetch, done)
@@ -896,16 +969,16 @@ class VisionTab:
                 last, self.stat = when, (rate, (time.monotonic() - when) * 1000, eye.lost)
         except Exception as e:
             m = str(e)
-            self.later.append(lambda: (self.unfollow(), self.tell(m, BAD)))
+            self.later.append(lambda: (self.unfollow(), self.show(m, BAD)))
 
     def show_follow(self):
         """追蹤中的文字。"""
         fps, late, lost = self.stat
         self.where.configure(text=tr("%.0f 張/秒　慢 %.0f ms") % (fps, late))
         if lost > 5:
-            self.tell(tr("看不到物體了，把它放回畫面裡"), AMBER)
+            self.show(tr("看不到物體了，把它放回畫面裡"), AMBER)
         else:
-            self.tell(tr("追蹤中　X %.0f  Y %.0f  %.0f°　每秒移動 %.0f mm\n停下來後按「停止追蹤」，會重新算怎麼夾") % (self.sel.x * 1000, self.sel.y * 1000, self.sel.angle, self.moving * 1000))
+            self.show(tr("追蹤中　X %.0f  Y %.0f  %.0f°　每秒移動 %.0f mm\n停下來後按「停止追蹤」，會重新算怎麼夾") % (self.sel.x * 1000, self.sel.y * 1000, self.sel.angle, self.moving * 1000))
 
 
 class SimCam:

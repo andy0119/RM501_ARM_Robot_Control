@@ -55,6 +55,7 @@ class Pendant:
         self.note = self.homing_done = ""
         self.scale, self.at_tasks = 1.0, False      # 任務自己要放慢多少、現在是不是在「任務」那一頁
         self.halt, self.homed, self.seen, self.calc, self.due = threading.Event(), False, None, None, 0.0
+        self.midway = False         # 自動校正停在半路：角度還是可信的，可以從這裡接著校正
         self.split = robot.xy is None               # 手臂和底板是兩份 FPGA 檔
         root.title(tr("RM-501 教導器") + (tr("  [模擬]") if sim else ""))
         root.configure(bg=BG)
@@ -489,7 +490,7 @@ class Pendant:
                 found, out, err = camera.find(), {}, ""
                 for role, d in found.items():
                     try:
-                        out[role] = camera.Camera(d)
+                        out[role] = camera.start(d)
                     except Exception as e:
                         err = tr("相機開不起來，請先關掉 pylon Viewer、MATLAB 或 3_camera.py (%s)") % str(e)[:80]
                 box.append((out, err or ("" if found else tr("找不到相機，請按上方「連線」檢查"))))
@@ -538,7 +539,7 @@ class Pendant:
             self.try_(self.vision.open)
         self.at_tasks = n == tr("任務")
         if self.at_tasks:
-            self.try_(self.tasks.scan)
+            self.try_(self.tasks.open)
 
     def base_pos(self):
         try:
@@ -801,7 +802,7 @@ class Pendant:
                 raise RuntimeError(tr("要設定原點，請先按上方的「馬達」關閉"))
             if messagebox.askyesno(tr("設定原點 (歸零)"), tr("這不會移動手臂，只是告訴程式「手臂現在就在原點」。\n\n手臂已經擺到原點姿勢，並對準標記了嗎？\n\n原點姿勢：") + C.HOME_TEXT):
                 self.r.zero()
-                self.homed = True
+                self.homed, self.midway = True, False
         self.try_(do)
 
     def auto_home(self):
@@ -828,14 +829,21 @@ class Pendant:
             learn = any(e.get("rough") for e in table.values())      # 感測器位置還是概略值，先讓手臂自己量
             if learn and not self.homed:
                 raise RuntimeError(tr("第一次要先記住感測器位置：請關閉馬達，把手臂精準對準原點標記，點「原點」歸零，再按「自動校正」"))
-            rough = not self.r.enabled and not learn
             on = self.r.enabled
-            if not rough and not self.homed:
+            back = self.midway and not learn
+            rough = not on and not learn and not back
+            if not rough and not back and not self.homed:
                 raise RuntimeError(tr("還沒設定原點。請先關閉馬達，把手臂大致擺到原點姿勢，再按「自動校正」"))
             left = homing.missing(table)
             ask = tr("手臂會一軸一軸自己動，慢慢去碰感測器，需要幾分鐘。\n\n1. 手臂周圍已經淨空\n2. 有人守在實體急停旁")
             if rough:
                 ask += tr("\n3. 馬達電源已打開，手臂大致擺在原點姿勢 (差 %.0f 度以內)：") % homing.MARGIN + C.HOME_TEXT
+                if homing.wrist(table):
+                    ask += tr("\n   手腕的高低不用擺準，會自己往下找開關 (最多 %.0f 度)") % homing.FIND
+            if back:
+                ask += tr("\n3. 馬達電源已打開。上次停在半路，手臂會從現在的位置自己回到原點，不用重新擺")
+            if not learn:
+                ask += tr("\n\n連線卡住時會自動斷電，倒數 %d 秒後自己接著動。看到倒數不要靠近，要中止就按「急停」或 Esc") % homing.REST
             if learn:
                 ask = tr("第一次執行：手臂會自己碰感測器，記住它們的位置，原點不變。\n剛才歸零時有精準對準標記嗎？之後的校正都以它為準。\n\n") + ask + tr("\n3. 馬達電源已打開")
             if table.get("A5", {}).get("rough"):
@@ -859,13 +867,19 @@ class Pendant:
                         raise RuntimeError(tr("已停止"))
                 if not r.enabled:
                     r.enable()
-                res = homing.Homing(r, table, halt.is_set, self.homing_step, not self.sim).run(learn)
                 if learn:
+                    res = homing.Homing(r, table, halt.is_set, self.homing_step, not self.sim).run(learn)
                     self.homing_done = tr("已記住感測器位置：") + "  ".join("%s %.2f°" % (n, table[str(k)]["angle"]) for k, n, _ in res) + (
                         tr("  A5 沒有碰到開關，只能手動對準") if "A5" in homing.missing(table) else "")
                     return
-                self.homed = not (left and rough)
-                self.homing_done = tr("自動校正完成。修正：") + "  ".join("%s %+.2f°" % (n, d) for _, n, d in res) + (
+                self.midway = False
+                try:
+                    res = homing.calibrate(r, table, halt.is_set, self.homing_step, not self.sim, rough or back)
+                except Exception:
+                    self.midway = halt.is_set() or r.jam        # 只是停下來，角度還是對的
+                    raise
+                self.homed = not (left and (rough or back))
+                self.homing_done = tr("自動校正完成。修正：") + "  ".join("%s %+.2f°" % x for x in res) + (
                     tr("  沒校正：") + ", ".join(left) if left else "")
             self.homing_done = ""
             self.work(tr("自動校正中"), go, lambda: self.homing_done)
@@ -1021,7 +1035,7 @@ class Pendant:
             self.r = Robot(session=SimSession())
         else:
             self.r = Robot()
-        self.homed = False
+        self.homed = self.midway = False
         self.mode.set(tr("切到底板"))
         self.say(tr("手臂模式。請對準標記後點上方的「原點」歸零") + (tr("。請關掉底板的 S2、S4，不然底板會慢慢飄") if self.memo else ""))
 
@@ -1226,7 +1240,7 @@ class Pendant:
 
     def run_path(self):
         if self.at_tasks:                       # 在「任務」那一頁，執行的是選到的任務
-            self.try_(self.tasks.run)
+            self.try_(self.tasks.go)
             return
 
         def prep():
@@ -1314,8 +1328,12 @@ class Pendant:
         self.lamp[tr("馬達")].configure(text="ON" if r.enabled else "OFF", fg="#5fd38d" if r.enabled else "#ff8f8f")
         self.lamp[tr("狀態")].configure(text=state[0], fg="#ff8f8f" if r.fault else state[1])
         self.lamp[tr("原點")].configure(text="--" if not arm else tr("已設定") if self.homed else tr("未設定"), fg=TXT if self.homed or not arm else AMBER)
+        if r.fault and not r.jam:
+            self.midway = False                     # 跟不上、編碼器斷訊：角度不能相信了
         if self.busy and self.note:
-            self.say(self.note)
+            if r.fault:                             # 斷電後倒數，等一下會自己接著動
+                self.root.bell()
+            self.say(self.note, AMBER if r.fault else TXT)
         self.note = ""
         if not self.busy and self.result:
             self.say(*self.result)
@@ -1323,7 +1341,7 @@ class Pendant:
             if self.next:
                 f, self.next = self.next, None
                 self.root.after(10, f)
-        elif r.fault:
+        elif r.fault and not self.busy:
             self.say(r.fault, "#ff8f8f")
         self.vision.tick()
         self.tasks.tick()

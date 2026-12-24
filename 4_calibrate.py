@@ -88,7 +88,7 @@ class App:
                 d = K.find()
                 if role not in d:
                     raise RuntimeError(tr("找不到這台相機。先用 3_camera.py 確認有畫面，或按「沒有相機，先練習」"))
-                self.cam = K.Camera(d[role])
+                self.cam = K.start(d[role])
             self.head.configure(text=self.cam.model)
         except ImportError:
             self.err = tr("還沒安裝相機套件: python -m pip install pypylon")

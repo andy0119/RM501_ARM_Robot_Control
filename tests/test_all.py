@@ -522,6 +522,41 @@ M = {"4": dict(coord="M4", dir=1, angle=30.0, pose=[0, 0, 0, -40, 20]), "5": dic
 def motors(s, r):
     for i, k in ((3, "4"), (4, "5")): s.switch[i] = lambda c, i=i, a=M[k]["angle"]: c[i] / 213.33 > a
 s, r, res, e = cal([0, 0, 0, 4, -5], M, motors); ok("自動校正：感測器裝在差動的馬達上", isinstance(res, list) and e < .3, (res, e)); r.close()
+REAL5 = {"1": homing.DEMO["1"], "5": W5["5"], "A5": k5["A5"]}
+def whole(skew, table=REAL5, jam=(), stop=None, find=True, dead=False, start=None):
+    """整套校正 (手腕自己找、連線卡住接著做)。jam = 依序在碰到哪個開關時連線卡住 (-1 = 每次都卡)。回傳 (結果, 誤差, 說過的話, robot)。"""
+    s, r = new(); homing.practice(s, list(skew)); said, todo = [], list(jam)
+    s.switch[3], s.switch[4] = wrist4, (lambda c: not dead and counts_to_deg(c)[3] < -93.64)
+    r.zero()
+    if start:
+        with s.lock: s.pos[:] = [float(v) for v in deg_to_counts(start)]
+        time.sleep(.1)
+    r.enable(); rd, was, now = r.hw.read, r._touched, []
+    def touched(enc):
+        was(enc)
+        if todo and todo[0] in (-1, r.by):
+            if todo[0] >= 0: todo.pop(0)
+            now.append(1)
+    def read():
+        if now: now.clear(); time.sleep(.3)
+        return rd()
+    r.hw.read, r._touched = read, touched
+    try: res = homing.calibrate(r, table, lambda: bool(stop and stop(said)), said.append, False, find)
+    except Exception as x: res = x
+    with r._lock: true = counts_to_deg([a + b for a, b in zip(s.pos, s.org)])
+    return res, max(abs(a - b) for a, b in zip(true, r.fb)), said, r
+_r, homing.REST = homing.REST, 1
+ok("手腕開關在原點旁邊才自己找", homing.wrist(REAL5) == "5" and homing.wrist(homing.DEMO) is None and homing.wrist({"5": dict(W5["5"], rough=True)}) is None)
+for v, t in ((20, "太高 20 度"), (-4.2, "垂下來壓著開關")):
+    res, e, said, r = whole((2, 0, 0, v, 3)); ok("手腕%s：自己找到並校正" % t, isinstance(res, list) and e < .6 and abs(dict(res)["A4"] - v) < .3 and [n for n, _ in res] == ["A1", "A4", "A5"], (res, e))
+    ok("  結束在原點、設定有還原", r.enabled and max(abs(a - b) for a, b in zip(r.fb, C.HOME_POSE)) < .5 and r.core.loose == 0 and not any(x.read() for x in r.hw.remove)); r.close()
+res, e, said, r = whole((0, 0, 0, 20, 0), find=False); ok("沒有要找手腕時，差超過 10 度會停", "10" in str(res) and isinstance(res, homing.HomingError), res); r.close()
+res, e, said, r = whole((0, 0, 0, 0, -8), dead=True); ok("手腕開關沒訊號：找 30 度就停", "沒有碰到" in str(res) and not r.go, res); r.close()
+res, e, said, r = whole((3, 0, 0, 2, 3), jam=(0, 4)); n = sum("連線卡住" in t for t in said); ok("連線卡住兩次：斷電後自己接著做完", isinstance(res, list) and n == 2 and e < .6 and abs(dict(res)["A1"] - 3) < .3, (res, e, n)); r.close()
+res, e, said, r = whole((3, 0, 0, 2, 3), jam=(-1,)); n = sum("連線卡住" in t for t in said); ok("一直卡住：接 3 次就停，馬達斷電", isinstance(res, homing.HomingError) and n == 3 and r.jam and not r.enabled, (res, n)); r.close()
+res, e, said, r = whole((3, 0, 0, 2, 3), jam=(0,), stop=lambda t: any("連線卡住" in x for x in t)); ok("倒數時按停止：馬達不會再開", "已停止" in str(res) and not r.enabled and not any(out(r.hw.s)), res); r.close()
+res, e, said, r = whole((1, 0, 0, 1, 3), start=[40, 0, 0, -92, 0]); ok("從半路接著校正：自己回原點，不會把半路當原點", isinstance(res, list) and e < .6, (res, e)); r.close()
+homing.REST = _r
 ok("自動校正：找出沒資料的軸", homing.missing({"2": homing.DEMO["2"], "4": M["4"]}) == ["A1", "A3", "A4", "A5"] and not homing.missing(homing.DEMO))
 homing.FAST, homing.SLOW, C.VMAX, C.AMAX = _h; homing.DEMO = _demo
 rec = sense(w, sw); k = rec.entry(3); ok("感測器資料可以給自動校正用", k["coord"] == "A4" and k["dir"] == 1 and abs(k["angle"] + 20) < .2, k)
@@ -561,7 +596,7 @@ g = K.bring(put_task("find_x.m", "% 說明\nfunction p = find_x(img)\n  m = img(
 open(g, "a", encoding="utf-8").write("# 我改過\n"); K.bring(os.path.join(out_dir, "find_x.m"), True); ok("    再匯入一次不會蓋掉改過的任務", "我改過" in open(g, encoding="utf-8").read())
 err("  .m 不是 function 會說怎麼改", lambda: K.bring(put_task("s1.m", "x = 1;\n")), ValueError, "function p = s1(img)"); err("    輸入不對", lambda: K.bring(put_task("s2.m", "function p = s2(a, b)\nend\n")), ValueError, "一個輸入"); err("    檔名不對", lambda: K.bring(put_task("找.m", "function p = a(b)\nend\n")), ValueError, "檔名")
 ok("  新舊 MATLAB 的開法", ML.command("matlab", "C:\\R2023b\\bin\\matlab.exe")[1:] == ["-batch", "go"] and "-r" in ML.command("matlab", "C:\\R2016a\\bin\\matlab.exe"))
-try: import cv2 as _cv, numpy as np; ML.program()
+try: import cv2, numpy as np; ML.program()
 except (ImportError, RuntimeError): print("SKIP 沒有 MATLAB 或 Octave，不測執行 .m")
 else:
     _im = np.zeros((492, 658, 3), np.uint8) + 60; _im[100:140, 200:260] = 220, 30, 30; _im[300:340, 400:440] = 220, 30, 30; _go = lambda n, t: ML.call(put_task(n, t), _im)
@@ -591,12 +626,14 @@ ok("固定位置夾放：上方打開、下去夾、過去放", [c for c, _, _ i
 ok("  知道現在做到哪一步", a._line == K.Task(f).plan.steps[-1].line, a._line)
 K.start(_pt, K.Arm(r, halt, said.append), _pt.plan.steps[0].line); ok("  只跑一步", r.grip is True and fk(r.fb)[2] > .06 and abs(r.fb[0]) < 1); err("  夾著東西不會再夾", lambda: K.start(_pt, K.Arm(r, halt, said.append)), RuntimeError, "第 1 步")
 r.gripper(False); r.disable(); a = K.Arm(r, halt, said.append); r.enable(); q = list(r.fb); err("馬達沒開時按執行，中途才開也不會動", a.home, RuntimeError, "馬達"); err("  夾爪也是", a.close, RuntimeError, "馬達"); a.wait(.05); r.disable()
-_eye = lambda **k: _ty.SimpleNamespace(**dict(dict(usable=lambda *a: None, cal=1, ready=False, blocking=lambda q: False, look_out=lambda h: None, found=[], list=None, later=[], places=None), **k))
+_eye = lambda **k: _ty.SimpleNamespace(**dict(dict(usable=lambda *a, **k: None, cal=1, ready=False, blocking=lambda q: False, look_out=lambda h: None, found=[], list=None, later=[], places=None), **k))
 from rm501.places import block as _bk
 _t = _bk(.4, 0, 24, 24, 0, .024); _t.color = K.color_of("紅"); said.clear(); a = K.Arm(r, halt, said.append, _eye(found=[_t])); ok("看物體不用開馬達", len(a.see()) == 1 and len(a.see("綠")) == 0 and len(a.find()) == 1 and "X 400" in said[1], said[:2])
 a = K.Arm(r, halt, said.append, _eye(blocking=lambda q: True)); err("  手臂擋到鏡頭會說", a.find, RuntimeError, "擋到"); ok("  擋到還是可以看", a.see() == [])
-_vt = __import__("rm501.vision_tab", fromlist=["x"]).VisionTab; _nr = _ty.SimpleNamespace(ready=True, H=1, cams=dict(out=1, hand=1), lens=dict(out=1, hand=1), arm_ok=lambda: (_ for _ in ()).throw(RuntimeError("手臂")))
+_vt = __import__("rm501.vision_tab", fromlist=["x"]).VisionTab; _nr = _ty.SimpleNamespace(ready=True, H=1, cams=dict(out=1, hand=1), lens=dict(out=1, hand=1), arm_ok=lambda: (_ for _ in ()).throw(RuntimeError("手臂")), room=1)
 _vt.usable(_nr, "out"); err("  外面鏡頭不管手臂的狀態，手臂鏡頭才要", lambda: _vt.usable(_nr, "hand"), RuntimeError, "手臂")
+_nr = _ty.SimpleNamespace(ready=True, H=1, cams=dict(out=1, hand=1), lens=dict(out=1, hand=1), arm_ok=lambda: None, blind=True); _nr.posed = lambda: _vt.posed(_nr)
+_vt.usable(_nr, "out"); _vt.usable(_nr, "hand", pose=False); err("真鏡頭配模擬手臂：手臂鏡頭只能拍照，不能量位置", lambda: _vt.usable(_nr, "hand"), RuntimeError, "模擬")
 class _Fake(K.Arm):
     """桌上有三個，第二個第一次會沒夾到，第三個不能夾。"""
     def find(self, color=None, height=None): return [K.Item(t, self.tr.get(i, 0)) for i, t in self.on.items() if color in (None, t.color)]
@@ -618,6 +655,60 @@ _own2 = [K.Task(os.path.join(K.FOLDER, n)) for n in ("pick_and_place.py", "sort_
 import inspect as _ins, json as _js
 _en2 = _js.load(open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "rm501", "lang_en.json"), encoding="utf-8"))
 _no = [n for n, v in vars(K.Arm).items() if n[0] != "_" and _ins.getdoc(v) and n not in ("CannotPick", "Unreachable") and _ins.getdoc(v) not in _en2]; ok("  說明都有英文", not _no and "arm.pick" in K.help_text(), _no)
+# --- NI 驅動的相機 (假的 niimaqdx.dll) ---
+try:
+    import cv2, numpy as np
+except ImportError:
+    print("略過 NI 相機測試 (沒有 opencv-python)")
+else:
+    import ctypes as _ct
+    from rm501 import camera as _cam, nicam as NI
+    class _Dll:
+        """記得每個設定的值，畫面是左紅右藍的 Bayer。"""
+        def __init__(self, model, kind, **bad):
+            self.set = {b"PixelFormat": kind, b"Width": 64, b"Height": 48, b"PayloadSize": 64 * 48 + 8, b"ExposureAuto": b"Off", b"ExposureTime": 3000.0, b"AcquisitionMode": b"Continuous",
+                        b"AcquisitionFrameRate": 100.0, b"AcquisitionFrameRateEnable": 0, NI.BAND.encode(): 1000.0, b"PacketSize": 1024}
+            self.model, self.bad, self.log, self.open = model, bad, [], 0
+        def __getattr__(self, name):
+            if not name.startswith("IMAQdx"): raise AttributeError(name)
+            return lambda *a: self.log.append(name[6:]) or self.bad.get(name[6:]) or getattr(self, "_" + name[6:], lambda *a: 0)(*a) or 0
+        def _EnumerateCameras(self, a, n, on):
+            if a is not None: a[0].Name, a[0].Model, a[0].Low = b"cam10", self.model, 7
+            n._obj.value = 1
+        def _OpenCamera(self, *a): self.open += 1
+        def _CloseCamera(self, *a): self.open -= 1
+        def _GetAttributeType(self, sid, n, t):
+            if n not in self.set: return 0xBFF6900F
+            t._obj.value = {float: 2, bytes: 4, int: 1}[type(self.set[n])]
+        def _GetAttribute(self, sid, n, k, b): b._obj.value = self.set[n]
+        def _GetAttributeMinimum(self, sid, n, k, b): b._obj.value = 1.0
+        def _GetAttributeMaximum(self, sid, n, k, b): b._obj.value = 1e6
+        def _SetAttribute(self, sid, n, k, v): self.set[n] = v.value
+        def _GetErrorString(self, c, b, n): b.value = b"error %X" % c.value
+        def _GetImageData(self, sid, buf, size, mode, n, got):
+            time.sleep(.01); a = np.zeros((48, 64), np.uint8); r, b = ((0, 0), (1, 1)) if self.set[b"PixelFormat"] == b"Bayer RG 8" else ((1, 1), (0, 0))
+            a[r[0]::2, r[1]:32:2] = 200; a[b[0]::2, 32 + b[1]::2] = 200; _ct.memmove(buf, a.tobytes(), a.size)
+    def nic(*a, **bad): NI._dll = _Dll(*a, **bad); return NI._dll
+    def seen(c, f=lambda c: c.frame is not None or c.error):
+        t = time.time() + 3
+        while not f(c) and time.time() < t: time.sleep(.01)
+        return c
+    for m, k in ((b"acA1440-220uc", b"Bayer RG 8"), (b"acA640-120gc", b"Bayer BG 8")):
+        d = nic(m, k); was = dict(d.set); c = seen(_cam.start(NI.devices()[0])); f = c.frame; on = d.set[b"ExposureAuto"], d.set[NI.BAND.encode()]; c.close()
+        ok("NI 驅動讀相機 %s：左紅右藍" % m.decode(), f is not None and f.shape == (48, 64, 3) and list(f[24, 10]) == [200, 0, 0] and list(f[24, 50]) == [0, 0, 200], c.error)
+        ok("  自動曝光、限制傳送速度，關掉後設定還原", on == (b"Continuous", 90.0) and d.set == was and d.open == 0, d.set)
+    class _Dev:
+        GetModelName, GetSerialNumber = lambda s: "acA640-120gc", lambda s: "1"
+    _o = _cam.Camera._open
+    def _no(self, dev): raise RuntimeError("pylon 壞了")
+    _cam.Camera._open = _no
+    nic(b"acA640-120gc", b"Bayer BG 8"); c = seen(_cam.start(_Dev())); ok("pylon 開不起來就改用 NI 的驅動", isinstance(c, NI.NiCamera) and c.frame is not None, c.error); c.close()
+    nic(b"acA1440-220uc", b"Bayer RG 8"); err("  NI 也沒有這台，就說 pylon 的原因", lambda: _cam.start(_Dev()), RuntimeError, "pylon 壞了"); _cam.Camera._open = _o
+    d = nic(b"acA1440-220uc", b"Bayer RG 8", OpenCamera=NI.IN_USE); err("相機被 LabVIEW 用著會說", lambda: _cam.start(NI.devices()[0]), RuntimeError, "LabVIEW")
+    d = nic(b"acA1440-220uc", b"Bayer RG 8", GetImageData=NI.TIMEOUT); c = seen(_cam.start(NI.devices()[0]), lambda c: c.error); a = c.error; d.bad.clear(); seen(c, lambda c: c.count > 2); ok("沒有影像會說，恢復後自己接著收", "收不到" in a and c.error is None and c.count > 2, (a, c.error)); c.close()
+    d = nic(b"acA1440-220uc", b"Bayer RG 8"); c = seen(_cam.start(NI.devices()[0])); d.bad["GetImageData"] = 0xBFF6900C; seen(c, lambda c: c.error); ok("相機線掉了會說", "中斷" in (c.error or ""), c.error); c.close(); NI._dll = None
+    ok("沒有裝 NI 驅動：就是沒有相機", os.name == "nt" or NI.devices() == [])
+
 # --- 英文翻譯：每一句顯示的中文都要有英文 ---
 import ast as _ast, glob as _glob, json as _json, re as _re
 _en = _json.load(open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "rm501", "lang_en.json"), encoding="utf-8"))

@@ -32,7 +32,7 @@
  "%s　｜　下一步：%s": "%s　|　Next: %s",
  "%s共 %d 個動作，速度 %d%%。\n手臂周圍淨空，手在急停上？": "%s%d moves in total, speed %d%%.\nIs the area around the arm clear and your hand on the E-stop?",
  "%s鏡頭": "%s camera",
- "(偏慢，請告訴 Claude)": "(slow, please tell Claude)",
+ "(偏慢，請檢查網路線)": "(slow, check the network cable)",
  "(很好)": "(good)",
  "(沒有網路)": "(no network)",
  "0 張": "0 photos",

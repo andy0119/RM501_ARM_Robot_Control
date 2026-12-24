@@ -34,7 +34,7 @@ def main():
         hw.read()
         hw.write([0] * 5)
     ms = (time.perf_counter() - t0) / 50 * 1000
-    print(tr("\n連線成功。一次讀寫 %.1f ms") % ms, tr("(很好)") if ms < 20 else tr("(偏慢，請告訴 Claude)"))
+    print(tr("\n連線成功。一次讀寫 %.1f ms") % ms, tr("(很好)") if ms < 20 else tr("(偏慢，請檢查網路線)"))
     print(tr("接下來 20 秒請用手輕推各軸，看數字有沒有變。感測=True 代表該軸感測器被觸發。"))
     try:
         for _ in range(40):

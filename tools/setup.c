@@ -255,8 +255,8 @@ int wmain(int argc, WCHAR **argv) {
         say(T("  [X]  沒有 NI 驅動，還不能接真的手臂。只用模擬不需要它。\n", "  [X]  No NI driver, so the real arm cannot be connected. Simulation does not need it.\n"));
         if (win11) say(T("       這台是 Windows 11，NI 沒有支援 cRIO-9014 又能用在 Windows 11 的版本。\n       請改用原本能用 LabVIEW 控制手臂的那台電腦。\n",
                          "       This is Windows 11. NI has no version that supports both the cRIO-9014 and Windows 11.\n       Use the PC that already controls the arm with LabVIEW.\n"));
-        else say(T("       如果這台原本就能用 LabVIEW 控制手臂，先不要重裝，把這個畫面拍給 Claude 看。\n",
-                   "       If this PC already controls the arm with LabVIEW, do not reinstall. Send a photo of this window to Claude.\n"));
+        else say(T("       如果這台原本就能用 LabVIEW 控制手臂，先不要重裝，把這個畫面拍下來。\n",
+                   "       If this PC already controls the arm with LabVIEW, do not reinstall. Take a photo of this window.\n"));
     }
     pylon = has_dir(L"%ProgramW6432%\\Basler\\pylon*");
     if (pylon) say(T("  [OK] Basler pylon\n", "  [OK] Basler pylon\n"));

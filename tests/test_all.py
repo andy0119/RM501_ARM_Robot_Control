@@ -496,6 +496,15 @@ R.read = dead
 try: r.move_joints([0, 0, 0, -60, 0]); e = None
 except Exception as x: e = x
 ok("5 號編碼器斷訊會立刻斷電", e and "斷訊" in str(e) and not r.enabled and abs(s.pos[4]) < 800, (e, s.pos[4])); R.read = _rd; r.close()
+def pause(stop, lead):
+    """手腕反轉：命令以 320 counts/秒往回走，計數停在格線上來回跳，命令領先 stop counts 後才動。lead = 反轉前落後多少。"""
+    d = Dropout()
+    for j in range(200):
+        c = -6.4 * j; e = lead * -1 + j % 2 if c > -lead - stop else c + stop
+        if d.add(j * .02, [0, 0, 0, 0, e], [0, 0, 0, 0, c]): return j * .02
+from rm501.robot import Dropout
+ok("手腕反轉時摩擦讓編碼器停一下，不算斷訊", pause(80, 120) is None, pause(80, 120))
+ok("一直沒動就是斷訊，領先夠多後 0.4 秒內抓到", pause(1e9, 0) and pause(1e9, 0) < .5, pause(1e9, 0))
 def dead(s, r): s.switch[0] = lambda c: False
 s, r, res, e = cal([0] * 5, A1, dead); ok("自動校正：感測器沒訊號會停", "沒有碰到" in str(res) and not r.go and r.fixed is None, res); r.close()
 def held(s, r): s.switch[0] = lambda c: True

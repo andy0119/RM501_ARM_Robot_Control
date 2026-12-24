@@ -16,8 +16,9 @@ class RobotError(RuntimeError):
 
 
 class Dropout:
-    """4、5 號編碼器斷訊：命令一直在走，計數卻只差 1、2 來回跳 (A、B 相少一相)。這時馬達其實在轉，要立刻斷電。"""
-    TIME, FLIPS, MOVE = 0.4, 4, 40      # 看多久 (秒)、至少跳幾次、命令至少走幾 counts
+    """4、5 號編碼器斷訊：命令一直在走，計數卻只差 1、2 來回跳 (A、B 相少一相)。這時馬達其實在轉，要立刻斷電。
+    手腕起步和反轉時，摩擦會讓它停約 0.5 秒，計數也可能來回跳，但那時命令還沒領先多少，所以領先夠多才開始數。"""
+    TIME, FLIPS, MOVE, LEAD = 0.4, 4, 40, 100   # 看多久 (秒)、至少跳幾次、命令至少走幾 counts、領先幾 counts 才開始數
 
     def __init__(self):
         self.h = []
@@ -27,7 +28,11 @@ class Dropout:
         self.h = [x for x in self.h if t - x[0] <= self.TIME] + [(t, enc[3:5], ref[3:5])]
         for k in (0, 1):
             e, c = [x[1][k] for x in self.h], [x[2][k] for x in self.h]
-            if max(e) - min(e) <= 2 and max(c) - min(c) >= self.MOVE and sum(a != b for a, b in zip(e, e[1:])) >= self.FLIPS:
+            if max(e) - min(e) > 2 or max(c) - min(c) < self.MOVE:
+                continue
+            way = 1 if c[-1] > c[0] else -1
+            far = [a for a, b in zip(e, c) if (b - a) * way > self.LEAD]
+            if sum(a != b for a, b in zip(far, far[1:])) >= self.FLIPS:
                 return k + 4
 
 

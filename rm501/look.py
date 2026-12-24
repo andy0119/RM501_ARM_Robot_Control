@@ -33,6 +33,11 @@ def entry(p, var, w=7):
                     highlightthickness=1, highlightbackground=LINE, highlightcolor=ON)
 
 
+def low(w):
+    """螢幕太矮 (筆電，或 Windows 放大顯示)，放不下全部的按鈕，要用精簡版面。"""
+    return w.winfo_screenheight() < 980
+
+
 def wrap(label):
     """文字照標籤現在的寬度換行。"""
     label.bind("<Configure>", lambda e: label.configure(wraplength=max(200, e.width - 8)))

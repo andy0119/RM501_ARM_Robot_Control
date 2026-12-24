@@ -11,7 +11,7 @@ from . import steps as S
 from . import task as K
 from .path_box import PathBox
 from .step_box import StepBox
-from .look import BAD, BG, CARD, DIM, F, KEY, ON, TXT, wrap
+from .look import BAD, BG, CARD, DIM, F, KEY, ON, TXT, wrap, low
 
 
 
@@ -36,7 +36,7 @@ class TaskTab:
         b.pack(fill="x")
         s = tk.Scrollbar(b)
         s.pack(side="right", fill="y")
-        self.box = tk.Listbox(b, height=4, width=40, bg=BG, fg=TXT, selectbackground=ON, selectforeground="white", highlightthickness=0, relief="flat",
+        self.box = tk.Listbox(b, height=3 if low(box) else 4, width=40, bg=BG, fg=TXT, selectbackground=ON, selectforeground="white", highlightthickness=0, relief="flat",
                               font=(F, 12), exportselection=False, activestyle="none", yscrollcommand=s.set)
         self.box.pack(side="left", fill="both", expand=True)
         s.configure(command=self.box.yview)
@@ -46,7 +46,7 @@ class TaskTab:
         self.note.pack(fill="x", pady=(4, 0))
         self.list, self.write = tk.Frame(box, bg=CARD), tk.Frame(box, bg=CARD)      # 選到哪一種任務就顯示哪一塊
         self.steps, self.path = StepBox(self, self.list), PathBox(self, self.write)
-        self.log = tk.Text(box, highlightthickness=0, height=5, width=40, bg=BG, fg=TXT, relief="flat", font=(F, 10), state="disabled", wrap="word", padx=6, pady=4)
+        self.log = tk.Text(box, highlightthickness=0, height=2 if low(box) else 5, width=40, bg=BG, fg=TXT, relief="flat", font=(F, 10), state="disabled", wrap="word", padx=6, pady=4)
         self.turn(0)
 
     def turn(self, k):

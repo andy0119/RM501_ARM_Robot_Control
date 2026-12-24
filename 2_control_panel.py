@@ -16,7 +16,7 @@ from rm501 import config as C
 from rm501 import camview, homing, links, scene
 from rm501 import path as P
 from rm501.fpga import open_session
-from rm501.look import AMBER, BAD, BG, CARD, DIM, EDGE, F, GREEN, KEY, LINE, MOVE, OK, ON, RED, TXT, Gauge, btn, entry, tip
+from rm501.look import AMBER, BAD, BG, CARD, DIM, EDGE, F, GREEN, KEY, LINE, MOVE, OK, ON, RED, TXT, Gauge, btn, entry, tip, low
 from rm501.kinematics import Unreachable, check_limits, fk, ik, line, nearest, reach, route
 from rm501.robot import Robot
 from rm501.track import Segment, Track
@@ -144,7 +144,7 @@ class Pendant:
     def jog_card(self, p):
         c = self.card(p, tr("手動操作　按住 − / + 移動，放開就停"))
         c.pack(side="left", fill="y", padx=(0, 10))
-        tall = 3 if self.root.winfo_screenheight() >= 900 else 0        # 螢幕夠高，按鈕就做大一點，比較好按
+        tall = 0 if low(self.root) else 3        # 螢幕夠高，按鈕就做大一點，比較好按
         m = tk.Frame(c, bg=CARD)
         m.pack(anchor="w", pady=4)
         tk.Label(m, text=tr("微動量"), bg=CARD, fg=DIM, font=(F, 10)).pack(side="left", padx=(0, 6))
@@ -155,7 +155,7 @@ class Pendant:
             self.incb[n] = b
         self.set_inc(None)
         g = tk.Frame(c, bg=CARD)
-        g.pack()
+        g.pack(anchor="w")
         self.val, self.goal, self.gauge, self.sen = {}, {}, {}, []
         self.box = {}
         row = 0
@@ -174,7 +174,7 @@ class Pendant:
             nonlocal row
             tk.Label(g, text=name, bg=CARD, fg=TXT, font=(F, 12, "bold"), width=4, anchor="w").grid(row=row, column=0)
             for j, (t, d) in enumerate(((tr("−"), -1), ("+", 1))) if start else ():
-                b = self.btn(g, t, None, KEY, 11 + tall, width=5, pady=0)
+                b = self.btn(g, t, None, KEY, 12 if tall else 11, width=6 if tall else 5, pady=0)
                 b.grid(row=row, column=1 + 2 * j, padx=2, pady=1)
                 b.bind("<ButtonPress-1>", lambda e, d=d: self.try_(lambda: start(d)))
             v = tk.Label(g, text="0.00", bg=BG, fg=TXT, font=("Consolas", 12), width=9, anchor="e")
@@ -193,9 +193,11 @@ class Pendant:
             row += 1
             return s
         tk.Label(c, text=tr("右邊空格填數字，按 Enter 只動那一軸。空白的軸不動"), bg=CARD, fg=DIM, font=(F, 9)).pack(anchor="w", pady=(6, 0))
+        rows = [row]
         head(tr("關節 A1~A5 (度)"), ((tr("移到目標"), self.go_joints),))
         for i in range(5):
             self.sen.append(line("A%d" % (i + 1), "A%d" % (i + 1), lambda d, i=i: self.jog_joint(i, d), self.go_joints))
+        rows.append(row)
         head(tr("XYZ 座標 (mm、度)"), ((tr("移到目標"), self.go_xyz),))
         for k in "XYZ":
             line(k, k, lambda d, k=k: self.jog_tip(k, d), self.go_xyz)
@@ -205,6 +207,22 @@ class Pendant:
         tk.Label(g, text=tr("由 X Y 決定"), bg=CARD, fg=DIM, font=(F, 10), anchor="e").grid(row=row - 1, column=6, sticky="e")
         for k, t in (("RX", tr("夾爪自轉")), ("RY", tr("90 = 朝下"))):
             self.gauge[k].set(note=t)
+        rows.append(row)
+        if not tall:                                # 螢幕太矮：關節和 XYZ 一次只放一組
+            part = [[w for w in g.grid_slaves() if a <= int(w.grid_info()["row"]) < b] for a, b in zip(rows, rows[1:])]
+
+            def only(k):
+                for i, ws in enumerate(part):
+                    pick[i].configure(bg=ON if i == k else KEY)
+                    for w in ws:
+                        w.grid() if i == k else w.grid_remove()
+            h = tk.Frame(c, bg=CARD)
+            h.pack(fill="x", pady=(2, 0), before=g)
+            tk.Label(h, text=tr("控制"), bg=CARD, fg=DIM, font=(F, 10)).pack(side="left", padx=(0, 6))
+            pick = [self.btn(h, n, lambda i=i: only(i), width=14, pady=1) for i, n in enumerate((tr("關節"), "XYZ"))]
+            for b in pick:
+                b.pack(side="left", padx=2)
+            only(0)
         self.can, self.can_at = [None] * 3, None    # X Y Z 目前能填的範圍
         for k in ("X", "Y", "Z", "RY"):             # 邊打字邊更新範圍
             self.goal[k].trace_add("write", lambda *_: setattr(self, "can_at", None))
@@ -533,10 +551,10 @@ class Pendant:
         if t and t != self.last:
             h = self.hist
             h.configure(state="normal")
-            h.insert("end", time.strftime("%H:%M:%S  ") + self.msg.get() + "\n", color)
-            h.delete("1.0", "end-300l")
+            h.insert("1.0", time.strftime("%H:%M:%S  ") + self.msg.get() + "\n", color)      # 最新的在最上面
+            h.delete("300.0", "end")
             h.configure(state="disabled")
-            h.see("end")
+            h.see("1.0")
         self.last = t or self.last
 
     def try_(self, fn):
@@ -1346,7 +1364,7 @@ def main():
     else:
         robot = Robot(simulate=True)
     w, h = root.winfo_screenwidth(), root.winfo_screenheight() - 80      # 80 是工作列和標題列
-    root.geometry("%dx%d+%d+0" % (min(1500, w), min(960, h), max(0, (w - 1500) // 2)))       # 大小固定，換分頁時視窗才不會跳
+    root.geometry("%dx%d+%d+0" % (min(1500, w), min(1000, h), max(0, (w - 1500) // 2)))       # 大小固定，換分頁時視窗才不會跳
     Pendant(root, robot, True)
     root.mainloop()
 

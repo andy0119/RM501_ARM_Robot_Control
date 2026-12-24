@@ -39,7 +39,7 @@ It does not touch the arm and does not install the NI driver. Simulation does no
 - **Motor**: click the "Motor" lamp at the top to switch ON / OFF
 - **Colours and symbols**: everything is grey in normal use, so a colour means "look here". **Red** is the E-stop and faults, **yellow** is a warning (real arm, origin not set, close to a limit), **blue** is what is selected, and **solid green** is only "Run". **A button with green text and ▶ moves the arm or the table**; the others do not. "Stop" turns yellow while something is running. Based on ISA-101 (operator screens) and IEC 60204-1 (button colours)
 - **Range rulers**: the small ruler next to each axis. The triangle is the current position, the ends are the lowest and highest values
-- **Messages**: recent messages with their time, at the lower left (hidden when the screen is less than 900 pixels high)
+- **Messages**: recent messages with their time, at the lower left. On a low screen (a laptop, or Windows display scaling) the panel uses a compact layout: no messages box, "Joints" and "XYZ" take turns, and the insert buttons start folded
 - **Origin**: clicking "Origin" at the top **zeroes** the arm. The arm does not move; it only tells the program "the arm is at the origin now". The "⌂ Home" button at the bottom moves the arm back there. "Set" only means zeroing was done since the program started; no sensor confirms it
 - **E-STOP (Esc)**: cuts power immediately. This is a software stop and **does not replace a physical E-stop**
 - **Speed**: click "Speed" to show 1~100% buttons and a slider. It can be changed while moving

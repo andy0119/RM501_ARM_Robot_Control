@@ -3,7 +3,7 @@ from .lang import tr
 import tkinter as tk
 from . import steps as S
 from .kinematics import fk
-from .look import AMBER, BAD, BG, CARD, DIM, F, KEY, MOVE, ON, RUN, TXT, wrap
+from .look import AMBER, BAD, BG, CARD, DIM, F, KEY, MOVE, ON, RUN, TXT, wrap, low
 
 HELP = tr("固定位置：用左邊的按鈕把手臂移到物體那裡，按「在這裡夾」，再移到要放的地方，按「放在這裡」。\n用鏡頭找：按「鏡頭找來夾」。")
 
@@ -19,23 +19,25 @@ class StepBox:
                      self.key(self.head, tr("只跑這一步"), lambda: self.tab.run(self.now().line), MOVE)]
         self.loop = self.key(self.head, "", self.ask_times)
         self.loop.pack(side="right", padx=2, ipadx=4)
+        short, foot = low(box), tk.Frame(box, bg=CARD)
+        foot.pack(side="bottom", fill="x")                  # 視窗不夠高時，先縮的是清單，不是按鈕
         b = tk.Frame(box, bg=CARD)
         b.pack(fill="both", expand=True, pady=2)
         s = tk.Scrollbar(b)
         s.pack(side="right", fill="y")
-        self.box = tk.Listbox(b, height=7, width=40, bg=BG, fg=TXT, selectbackground=ON, selectforeground="white", highlightthickness=0, relief="flat",
+        self.box = tk.Listbox(b, height=3 if short else 7, width=40, bg=BG, fg=TXT, selectbackground=ON, selectforeground="white", highlightthickness=0, relief="flat",
                               font=(F, 12), exportselection=False, activestyle="none", yscrollcommand=s.set)
         self.box.pack(side="left", fill="both", expand=True)
         s.configure(command=self.box.yview)
         self.box.bind("<Double-Button-1>", lambda e: self.p.try_(self.change))
         self.box.bind("<<ListboxSelect>>", lambda e: self.tell())
-        self.note = wrap(tk.Label(box, text="", bg=CARD, fg=DIM, font=(F, 10), anchor="nw", justify="left", wraplength=580, height=3))
+        self.note = wrap(tk.Label(foot, text="", bg=CARD, fg=DIM, font=(F, 10), anchor="nw", justify="left", wraplength=580, height=2 if short else 3))
         self.note.pack(fill="x")
         rec = lambda n: lambda: self.record(n)
         for name, row in ((tr("記下手臂現在的位置"), ((tr("在這裡夾"), rec("grab"), KEY), (tr("放在這裡"), rec("put"), KEY), (tr("移到這裡"), rec("move"), KEY), (tr("直線到這裡"), rec("line"), KEY))),
                           (tr("加動作"), ((tr("鏡頭找來夾"), lambda: self.fill("collect"), KEY), (tr("鏡頭看一下"), lambda: self.fill("see"), KEY), (tr("回原點"), lambda: self.add(S.Step("home")), KEY),
                                        (tr("夾緊"), lambda: self.add(S.Step("close")), KEY), (tr("打開"), lambda: self.add(S.Step("open")), KEY), (tr("等待"), lambda: self.fill("wait"), KEY)))):
-            f = tk.Frame(box, bg=CARD)
+            f = tk.Frame(foot, bg=CARD)
             f.pack(fill="x", pady=1)
             tk.Label(f, text=name, bg=CARD, fg=DIM, font=(F, 10), width=16, anchor="w").pack(side="left", padx=2)
             for t, c, col in row:

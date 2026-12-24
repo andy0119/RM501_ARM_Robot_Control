@@ -7,7 +7,7 @@ import tkinter as tk
 from tkinter import messagebox
 from . import path as P
 from .kinematics import fk
-from .look import AMBER, BAD, BG, CARD, DIM, F, KEY, MOVE, OK, RUN, TXT, wrap
+from .look import AMBER, BAD, BG, CARD, DIM, F, KEY, MOVE, OK, RUN, TXT, wrap, low
 
 WORDS = (("cmd", r"\b(PTP|LIN|PTP_REL|LIN_REL|HOME|TABLE|GRIP|WAIT|CONT|C_DIS|C_PTP|TRUE|FALSE|OFF)\b"), ("key", r"(?<!\w)(A[1-5](?!\d)|R[XYZ](?!\w)|[XYZPV](?![A-Za-z_]))"),
          ("log", r"\b(FOR|TO|STEP|ENDFOR|LOOP|ENDLOOP|WHILE|ENDWHILE|IF|THEN|ELSE|ENDIF|DEF|END|AND|OR|NOT|BASE|TOOL)\b"))
@@ -57,6 +57,17 @@ class PathBox:
             for j, (n, f) in enumerate(row, 1):
                 self.p.btn(g, n, lambda f=f: self.p.try_(f), MOVE if f == self.goto else KEY, 10).grid(row=i, column=j, padx=2, pady=1, sticky="ew", ipady=1)
                 g.columnconfigure(j, weight=1, uniform="b")
+        if low(box):                                        # 螢幕太矮：插入用的按鈕先收起來，編輯區才夠大
+            more = [w for w in g.grid_slaves() if int(w.grid_info()["row"]) > 0]
+
+            def fold():
+                on = not more[0].winfo_manager()
+                for w in more:
+                    w.grid() if on else w.grid_remove()
+                b.configure(text=tr("收起 ▴") if on else tr("插入指令 ▾"))
+            b = self.p.btn(g, "", fold, KEY, 10)
+            b.grid(row=0, column=6, padx=2, pady=1, sticky="ew", ipady=1)
+            fold()
         g.pack(side="bottom", fill="x", pady=4)             # 視窗不夠高時，先縮的是編輯區
         self.info.pack(side="bottom", fill="x")
         t.pack(fill="both", expand=True, pady=4)

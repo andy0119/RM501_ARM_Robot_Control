@@ -845,5 +845,9 @@
  "流程": "Flow",
  "預演計算中…": "Working out the preview…",
  "＋ 新任務": "+ New task",
- "壞掉的檔案": "broken file"
+ "壞掉的檔案": "broken file",
+ "插入指令 ▾": "Insert ▾",
+ "收起 ▴": "Hide ▴",
+ "關節": "Joints",
+ "控制": "Control"
 }

@@ -443,13 +443,48 @@ class VisionTab:
             return tr("找到 %d 個物體") % len(self.found)
         self.p.work(tr("找物體中"), go, done)
 
+    def look(self, role):
+        """拍一張桌上的物體。模擬時桌上可能還放著校正板，先換成方塊。"""
+        if self.room:
+            self.room.show = "cubes"
+        return self.snap(role)
+
     def look_out(self, h):
         """外面鏡頭拍一張，找高度 h (m) 的物體。"""
         H = self.H
-        if self.room:
-            self.room.show = "cubes"
-        self.near = H.things(self.snap("out"), H.camera(self.cal, "out", list(self.p.r.fb)), self.lens["out"], self.cal, h, self.empty, cut=True)
+        self.near = H.things(self.look("out"), H.camera(self.cal, "out", list(self.p.r.fb)), self.lens["out"], self.cal, h, self.empty, cut=True)
         self.found = self.loose(self.near)
+        self.sel, self.good, self.moving, self.ways, self.why = None, None, 0.0, [], ""
+
+    def told(self, img, at, mask, h, size, color):
+        """別的程式在 img 找到的物體：at = [[x, y, 角度 (可以沒有)], ...] 像素，或是遮罩。拍過空桌面的話，旁邊的東西也會避開。"""
+        import numpy as np
+        from .places import block
+        H = self.H
+        T, cam = H.camera(self.cal, "out", list(self.p.r.fb)), self.lens["out"]
+        near = H.things(img, T, cam, self.cal, h, self.empty, cut=True) if self.empty is not None else []
+        if mask is not None:
+            out = H.shapes(mask, T, cam, self.cal, h)
+        else:
+            out = []
+            for p in at:
+                x, y = H.to_table(T, cam, self.cal, p[None, :2], h)[0, :2]
+                same = min(near, key=lambda t: np.hypot(t.x - x, t.y - y), default=None)
+                if len(p) < 3 and same and np.hypot(same.x - x, same.y - y) < .012:
+                    out.append(same)                    # 沒說角度，就用面板自己量到的形狀
+                    continue
+                turn = 0.0
+                if len(p) > 2:                          # 照片上的角度 (往右是 0、逆時針是正) 換成桌面上的
+                    a = np.radians(p[2])
+                    q = H.to_table(T, cam, self.cal, [p[:2] + 20 * np.array([np.cos(a), -np.sin(a)])], h)[0, :2]
+                    turn = float(np.degrees(np.arctan2(q[1] - y, q[0] - x)))
+                t = block(float(x), float(y), *size, turn, h)
+                t.edge = H.to_pixel(T, cam, t.top)
+                out.append(t)
+        for t in out:
+            t.color = color or t.color
+        self.near = out + [t for t in near if all(t is not k and np.hypot(t.x - k.x, t.y - k.y) > .012 for k in out)]
+        self.found = self.loose(out)
         self.sel, self.good, self.moving, self.ways, self.why = None, None, 0.0, [], ""
 
     def eye(self):

@@ -60,10 +60,10 @@ class TaskTab:
 
     def show(self):
         t = self.now() if self.box.curselection() else None
-        self.note.configure(text=(t.bad or t.note) if t else tr("還沒有任務。按「匯入」選一個 .py 或 .txt 檔"), fg=BAD if t and t.bad else DIM)
+        self.note.configure(text=(t.bad or t.note) if t else tr("還沒有任務。按「匯入」選一個 .py、.txt 或 .m 檔"), fg=BAD if t and t.bad else DIM)
 
     def bring(self):
-        n = filedialog.askopenfilename(filetypes=[(tr("任務"), "*.py *.txt")])
+        n = filedialog.askopenfilename(filetypes=[(tr("任務"), "*.py *.txt *.m")])
         if not n:
             return
         try:

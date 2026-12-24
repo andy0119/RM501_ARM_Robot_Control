@@ -1,6 +1,7 @@
 """任務：控制程式以外、可以匯入的程式。放在 tasks 資料夾，一個檔案就是一個任務。
    .py  要有 run(arm)，arm 就是下面的 Arm。長度都是 mm，角度都是度，和面板上的數字一樣。
-   .txt 面板的路徑程式。"""
+   .txt 面板的路徑程式。
+   .m   MATLAB 的 function，輸入照片、輸出位置。匯入時會自動做一個呼叫它的 .py。"""
 from .lang import tr
 import ast
 import importlib
@@ -12,6 +13,7 @@ import time
 import traceback
 import types
 from . import config as C
+from . import matlab
 from . import path as P
 from .kinematics import Unreachable, fk, ik, route
 
@@ -28,6 +30,19 @@ def run(arm):
     arm.line(400, 0, 100)
     arm.open()                              # 打開
     print("做完了")                         # 會顯示在面板上
+'''
+
+MATLAB = '''"""用 MATLAB 程式 %(m)s 看照片找物體，一個一個夾到 TO。要先在「鏡頭」算好座標，最好也拍空桌面。"""
+NAME = "%(n)s (MATLAB)"
+TO = (380, 200)                             # 放到哪裡 X Y (mm)。改成 None 就放到 color 的放置點
+
+
+def run(arm):
+    found = arm.matlab("%(m)s", color="", height=24)        # height 是物體高度 (mm)
+    print("找到 %%d 個" %% len(found))
+    for t in found:
+        arm.pick(t, to=TO)
+    arm.home()
 '''
 
 
@@ -75,12 +90,14 @@ def listing():
 
 
 def bring(src, over=False):
-    """把外面的檔案複製進 tasks。已經有同名的就丟 FileExistsError。"""
-    if not src.lower().endswith((".py", ".txt")):
-        raise ValueError(tr("任務要是 .py 或 .txt 檔"))
-    t = Task(src)
-    if t.bad:
-        raise ValueError(t.bad)
+    """把外面的檔案複製進 tasks，回傳任務檔。已經有同名的就丟 FileExistsError。"""
+    m = src.lower().endswith(".m")
+    if not m and not src.lower().endswith((".py", ".txt")):
+        raise ValueError(tr("任務要是 .py、.txt 或 .m 檔"))
+    if m:
+        matlab.check(src)
+    elif Task(src).bad:
+        raise ValueError(Task(src).bad)
     to = os.path.join(FOLDER, os.path.basename(src))
     os.makedirs(FOLDER, exist_ok=True)
     if os.path.exists(to) and not os.path.samefile(src, to):
@@ -89,6 +106,12 @@ def bring(src, over=False):
         shutil.copy2(to, to + ".bak")
     if not os.path.exists(to) or not os.path.samefile(src, to):
         shutil.copyfile(src, to)
+    if m:
+        n = os.path.splitext(os.path.basename(src))[0]
+        to = os.path.join(FOLDER, n + "_m.py")
+        if not os.path.exists(to):              # 已經有就是改過的，不蓋掉
+            with open(to, "w", encoding="utf-8") as f:
+                f.write(MATLAB % dict(m=os.path.basename(src), n=n))
     return to
 
 
@@ -292,7 +315,7 @@ class Arm:
 
     def photo(self, camera="out"):
         """拍一張：numpy 陣列，高 x 寬 x RGB。camera = "out" 外面鏡頭，"hand" 手臂鏡頭。"""
-        return self._do(self._eyes(camera, cal=False).snap, camera)
+        return self._do(self._eyes(camera, cal=False).look, camera)
 
     def to_table(self, px, py, camera="out", height=0.0):
         """照片上的一點 (像素) -> 桌面座標 (X, Y) mm。height = 那一點離桌面多高 (mm)。手臂拍完還沒移動時才對。"""
@@ -307,6 +330,11 @@ class Arm:
         if v.blocking(self._r.fb):
             self.home()
         self._do(v.look_out, (self._h if height is None else height) / 1000)
+        return [t for t in self._seen() if color in (None, t.color)]
+
+    def _seen(self):
+        """剛才看到的物體。順便看上次夾的有沒有夾走。"""
+        v = self._v
         out = [Item(t) for t in v.found]
         if self._last:                          # 剛才夾的那個還在原地，就是沒夾到
             item, put = self._last
@@ -320,7 +348,21 @@ class Arm:
         for t in out:
             t.tries = sum(t.near(g) for g in self._gone)
         v.later.append(v.list)
-        return [t for t in out if color in (None, t.color)]
+        return out
+
+    def matlab(self, file, color="", height=None, size=(24, 24)):
+        """用同資料夾的 MATLAB 程式找物體：拍一張外面鏡頭的照片給它，它回傳位置，用法和 arm.find 一樣。
+        color = 找到的算什麼顏色 (會放到那個顏色的放置點)，height = 物體高度 (mm)，size = 不知道大小時用的長短邊 (mm)。"""
+        v = self._eyes("out")
+        color, h = color and color_of(color), (self._h if height is None else height) / 1000
+        if v.blocking(self._r.fb):
+            self.home()
+        img = self._do(v.look, "out")
+        self.say(tr("%s 計算中，第一次開 MATLAB 要等一下") % file)
+        at, mask = matlab.call(os.path.join(FOLDER, file), img, self._stop.is_set)
+        self._alive()
+        self._do(v.told, img, at, mask, h, size, color)
+        return self._seen()
 
     def item(self, x, y, size=(24, 24), angle=0.0, height=None, color=""):
         """自己的辨識程式找到的物體，做成可以給 arm.pick 用的。x y = 中心 (mm)，size = 長短邊 (mm)，angle = 長邊的方向 (度)，height = 高度 (mm)。"""

@@ -289,6 +289,20 @@ def things(img, T, cam, cal, h, empty=None, cut=False):
     return out
 
 
+def shapes(mask, T, cam, cal, h):
+    """遮罩 (True = 物體) 裡的每一塊，大的在前面。"""
+    m, out = mask.astype(np.uint8), []
+    H, W = m.shape
+    for c in sorted(cv2.findContours(m, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)[0], key=cv2.contourArea, reverse=True)[:20]:
+        x, y, w, v = cv2.boundingRect(c)
+        if cv2.contourArea(c) < .0015 * W * H:
+            break
+        c = c.reshape(-1, 2).astype(float)
+        out.append(Thing(c, to_table(T, cam, cal, c, h), to_table(T, cam, cal, c), h))
+        out[-1].part = x <= 1 or y <= 1 or x + w >= W - 1 or y + v >= H - 1
+    return out
+
+
 class Tracker:
     """連續追蹤一個物體：認出下一張畫面裡的同一個，並估計它移動多快。
     做法參考 AnyGrasp：比位置和方向找出同一個，再用最近幾張算出接下來會在哪裡。"""

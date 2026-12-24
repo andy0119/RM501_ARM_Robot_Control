@@ -547,6 +547,19 @@ except ImportError: pass
 else:
     m = K.Arm(r, halt, said.append).item(450, -10, (30, 20), 20, 24, "紅"); ok("  自己的辨識結果可以拿去夾", abs(m.x - 450) < .01 and abs(m.size[0] - 30) < .1 and abs(m.angle - 20) < .1 and m.color == "紅" and abs(m.thing.h - .024) < 1e-9, (m.x, m.size, m.angle))
     err("  大小不對會說", lambda: K.Arm(r, halt, said.append).item(450, 0, (0, 20)), ValueError, "大於 0")
+from rm501 import matlab as ML
+g = K.bring(put_task("find_x.m", "% 說明\nfunction p = find_x(img)\n  m = img(:,:,1) > 150;\n  s = regionprops(m, 'Centroid'); p = cat(1, s.Centroid);\nend\n")); ok("  匯入 .m 會多一個呼叫它的任務", os.path.basename(g) == "find_x_m.py" and not K.Task(g).bad and 'arm.matlab("find_x.m"' in open(g, encoding="utf-8").read(), g)
+open(g, "a", encoding="utf-8").write("# 我改過\n"); K.bring(os.path.join(out_dir, "find_x.m"), True); ok("    再匯入一次不會蓋掉改過的任務", "我改過" in open(g, encoding="utf-8").read())
+err("  .m 不是 function 會說怎麼改", lambda: K.bring(put_task("s1.m", "x = 1;\n")), ValueError, "function p = s1(img)"); err("    輸入不對", lambda: K.bring(put_task("s2.m", "function p = s2(a, b)\nend\n")), ValueError, "一個輸入"); err("    檔名不對", lambda: K.bring(put_task("找.m", "function p = a(b)\nend\n")), ValueError, "檔名")
+ok("  新舊 MATLAB 的開法", ML.command("matlab", "C:\\R2023b\\bin\\matlab.exe")[1:] == ["-batch", "go"] and "-r" in ML.command("matlab", "C:\\R2016a\\bin\\matlab.exe"))
+try: import cv2 as _cv, numpy as np; ML.program()
+except (ImportError, RuntimeError): print("SKIP 沒有 MATLAB 或 Octave，不測執行 .m")
+else:
+    _im = np.zeros((492, 658, 3), np.uint8) + 60; _im[100:140, 200:260] = 220, 30, 30; _im[300:340, 400:440] = 220, 30, 30; _go = lambda n, t: ML.call(put_task(n, t), _im)
+    v, m = ML.call(os.path.join(K.FOLDER, "find_x.m"), _im); ok("  .m 算出的位置從 0 開始數", m is None and np.allclose(v, [[229.5, 119.5], [419.5, 319.5]]), v)
+    v, m = _go("m1.m", "function [BW, k] = m1(img)\n  BW = img(:,:,1) > 150; k = img;\nend\n"); ok("  .m 也可以輸出遮罩", v is None and m.sum() == 4000)
+    err("  .m 出錯會說原因", lambda: _go("m2.m", "function p = m2(img)\n  p = nope(img);\nend\n"), RuntimeError, "nope"); err("    位置在照片外面", lambda: _go("m3.m", "function p = m3(img)\n  p = [9000 1];\nend\n"), RuntimeError, "外面")
+    t0 = time.time(); v = ML.call(put_task("m4.m", "function p = m4(img)\n  pause(30); p = [1 1];\nend\n"), _im, lambda: time.time() - t0 > 1); ok("  .m 算到一半也能中止", v == (None, None) and time.time() - t0 < 5, time.time() - t0)
 r.disable(); err("  馬達關了不會動", lambda: go_task(f, r), RuntimeError, "馬達"); r.close(); K.FOLDER = _kf
 ok("  附的任務都能用", [t.bad for t in K.listing()] == [""] * len(K.listing()) and len(K.listing()) >= 2 and TP.check(TP.load(os.path.join(K.FOLDER, "pick_and_place.txt")), C.HOME_POSE, (0, 0)), [t.name for t in K.listing()])
 import inspect as _ins, json as _js

@@ -166,7 +166,7 @@ One axis moves at a time: go to 15° before the trigger → touch the sensor at 
 
 The panel only controls the arm; what to do comes from a "task". One file is one task, stored in the `tasks` folder.
 
-1. Open the "Tasks" tab, press "Import" and choose a `.py` or `.txt` file (`.txt` is a path program from the panel). "New task" starts one from a template
+1. Open the "Tasks" tab, press "Import" and choose a `.py`, `.txt` (a path program from the panel) or `.m` (MATLAB) file. "New task" starts one from a template
 2. Select a task and press "Run". It asks before moving, and "Stop" stops it at any time. Save changes to the file and press "Run" again to use them
 3. Text printed by the task and errors (with the line number) appear below
 
@@ -196,6 +196,17 @@ def run(arm):
     arm.pick(arm.item(x, y), to=(380, 200))
 ```
 
+- **MATLAB `.m` files**: must be a function, picture (RGB) in, positions out. Importing one also makes a task `name_m.py`; change the drop position and block height there:
+
+```matlab
+function p = find_block(img)        % the file is find_block.m
+  m = img(:,:,1) > 150 & img(:,:,2) < 80;
+  s = regionprops(m, 'Centroid');
+  p = cat(1, s.Centroid);           % [x y], one per row. [x y angle] or the mask itself (p = m) also work
+end
+```
+
+  Running it needs MATLAB, or the free [Octave](https://octave.org/) if there is none. Starting MATLAB takes ten seconds or more each time. With only `[x y]`, the panel measures the angle and size itself, which needs the empty table picture; without it the object is taken as a 24 mm block that is not turned. The `.m` only looks at the picture, so remove any code that opens a camera or moves the arm
 - **Path programs**: `arm.run("HOME")`
 
 Press "Help" on the "Tasks" tab for everything. Joint limits, stopping when an axis cannot follow and the watchdog also protect tasks, and they never go faster than the panel speed. **But a task is a real program: only import files you trust.** Included: `sort_colors.py` sorts by colour, `pick_and_place.txt` picks at fixed positions. Tested in simulation only so far

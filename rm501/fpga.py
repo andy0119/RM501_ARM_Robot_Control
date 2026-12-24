@@ -77,7 +77,8 @@ class ArmFpga:
         if watchdog:
             self.dog = subprocess.Popen([sys.executable, "-m", "rm501.watchdog"],
                                         stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                        cwd=C._HERE)
+                                        # 和主程式分開：關掉黑色視窗時，看門狗還活著才能斷電
+                                        creationflags=0x08000000 if sys.platform == "win32" else 0, cwd=C._HERE)
             if self.dog.stdout.readline().strip() != b"ready":
                 raise RuntimeError(tr("看門狗啟動失敗，為了安全不繼續"))
 

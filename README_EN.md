@@ -13,19 +13,25 @@ A Python control system for the Mitsubishi RM-501 5-axis arm, its electric gripp
 - **Cameras**: live images from two Basler cameras, focusing, saving photos, and ChArUco lens calibration
 - **Protection**: joint limits, stop when an axis cannot follow, E-stop, watchdog power-off
 
-**So far this has only been tested in simulation, not on the real arm.** Read "Real machine" and "Safety" before connecting it.
+**Tested on the real machine:** automatic calibration of the five axes, gripper direction, automatic calibration and moves of the table (December 2026). Everything else, such as path programs, has only been tested in simulation. Read "Real machine" and "Safety" before connecting it.
 
-## Try it in simulation first (no arm needed)
+## One-click install
 
-1. Double-click `0_install.exe`. It installs Python and the packages (skipping what is already there) and checks the NI and camera drivers. It does not touch the arm and does not install or change LabVIEW or the NI driver. You can also install Python 3 (64-bit) yourself and tick **Add Python to PATH**
-2. Put the whole folder at `C:\RM501_Python`. Avoid non-English characters in the path
-3. Type `cmd` in the folder's address bar, press Enter, and run:
+Press Win + R, type `cmd`, press Enter, and paste this line:
 
 ```
-python 2_control_panel.py
+powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://raw.githubusercontent.com/andy0119/RM501_ARM_Robot_Control/main/install.ps1 | iex"
 ```
 
-**The program always starts in simulation. It does not touch the real arm or erase its origin.** This simulation lets the arm and table move together. Add `--split` to simulate **the current real setup** (arm and table must be switched).
+It downloads the program to `C:\RM501_Python`, installs Python and the packages, and puts an **RM501** shortcut on the desktop. Run it again to update: `homing.json`, photos and logs are kept, and a changed `config.py` is first saved as `config_old_<date>.py`.
+
+It does not touch the arm and does not install the NI driver. Simulation does not need the NI driver; for the real arm see the section on connecting it.
+
+**To open the program:** double-click **RM501** on the desktop, or `RM501.bat` in the program folder.
+
+**If you download it yourself:** put the whole folder in a path without non-English characters, double-click `0_install.exe`, then `RM501.bat`.
+
+**The program always starts in simulation. It does not touch the real arm or erase its origin.** This simulation lets the arm and table move together. Run `python 2_control_panel.py --split` to simulate **the current real setup** (arm and table must be switched).
 
 ## Panel
 

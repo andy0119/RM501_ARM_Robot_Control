@@ -233,7 +233,8 @@ class Thing:
 WIDE = 340                      # 找物體時先把畫面縮到大約這麼寬。比過 6 種做法：快 10 倍以上，位置最多差 0.03 mm
 
 
-COLORS = tuple(tr(n) for n in ("紅", "橘", "黃", "綠", "藍", "紫", "粉紅", "黑", "灰", "白"))
+NAMES = ("紅", "橘", "黃", "綠", "藍", "紫", "粉紅", "黑", "灰", "白")
+COLORS = tuple(tr(n) for n in NAMES)
 
 
 def color_name(lab):
@@ -403,11 +404,13 @@ def poses(X, B, size, q0, n=14):
 class Room:
     """模擬的桌面：校正板、方塊，以及故意和 config.py 差一點的相機位置，練習時看得出來有沒有算對。"""
 
-    def __init__(self, board=(.45, .005, 4.0), cubes=((.484, .047, 25.0), (.450, -.010, -10.0), (.507, -.034, 0.0)), seed=3):
+    def __init__(self, board=(.45, .005, 4.0), cubes=((.484, .047, 25.0), (.450, -.010, -10.0), (.507, -.034, 0.0)), seed=3,
+                 tags=((1, .380, .220, 20.0), (2, .330, .330, -35.0), (3, .400, -.200, 5.0))):
         r = np.random.default_rng(seed)
         off = lambda mm, deg: mat(np.radians(r.uniform(-deg, deg, 3)), r.uniform(-mm, mm, 3) / 1000)
         self.true = {"hand": nominal("hand") @ off(6, 2), "out": nominal("out") @ off(8, 1)}
         self.board, self.full, self.show, self.rng = board, tuple(cubes), "board", r
+        self.tags = [(Q.TAG.generateImageMarker(n, 140), x, y, t) for n, x, y, t in tags]       # 放置點的標籤：編號、中心、角度
         self.fill()
         self.cams, self.lock = {}, threading.Lock()
         for k in ("hand", "out"):
@@ -423,11 +426,11 @@ class Room:
         """把方塊放回原位。"""
         self.cubes = list(self.full)
 
-    def take(self, x, y):
-        """夾走 (x, y) 旁邊的方塊。"""
+    def take(self, x, y, to=None):
+        """夾走 (x, y) 旁邊的方塊。to = 放到哪裡 (x, y, 角度)，沒有就是還夾著。"""
         for i, c in enumerate(self.cubes):
             if c and np.hypot(c[0] - x, c[1] - y) < .01:
-                self.cubes[i] = None
+                self.cubes[i] = to
 
     def B(self):
         """T[底座<-板子]：印刷面朝上，X 往手臂的右邊，Y 朝手臂。"""
@@ -441,6 +444,19 @@ class Room:
         K, dist, (w, h), _ = self.cams[role]
         T = inv(self.true["out"] if role == "out" else hand(q) @ self.true["hand"])
         a = np.full((h, w, 3), 150, np.uint8)
+        for t, x, y, turn in self.tags:                         # 16 mm 的標籤，四周 4 mm 白邊
+            V = np.array([(-12, 12), (12, 12), (12, -12), (-12, -12)]) / 1000
+            p = np.column_stack([V, [0] * 4]) @ mat((0, 0, radians(turn)), (0, 0, 0))[:3, :3].T + (x, y, 0)
+            p = p @ T[:3, :3].T + T[:3, 3]
+            if p[:, 2].min() < .02:
+                continue
+            p = (p @ K.T)[:, :2] / p[:, 2:]
+            if p[:, 0].max() < 0 or p[:, 0].min() > w or p[:, 1].max() < 0 or p[:, 1].min() > h:
+                continue
+            t = cv2.copyMakeBorder(t, 35, 35, 35, 35, cv2.BORDER_CONSTANT, value=235)
+            M = cv2.getPerspectiveTransform(np.float32([(0, 0), (209, 0), (209, 209), (0, 209)]), p.astype(np.float32))
+            on = cv2.warpPerspective(np.full_like(t, 255), M, (w, h)) > 127
+            a[on] = cv2.warpPerspective(t, M, (w, h), flags=cv2.INTER_AREA)[on][:, None]
         if self.show == "board":
             P = T @ self.B()
             if (P @ np.array([[0, 0, 0, 1], [self.size[0], 0, 0, 1], [0, self.size[1], 0, 1], [*self.size, 0, 1]]).T)[2].min() > .02:

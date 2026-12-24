@@ -11,6 +11,7 @@ from . import config as C
 
 FOLDER = os.path.join(C._HERE, "calib")
 _D = cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_250)
+TAG = cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_5X5_50)          # 放置點的標籤 (tags.py)，和校正板用不同的一套才不會混在一起
 # 名稱: (格數 橫, 直, 一格 mm, 第一個標記的編號)
 SIZES = {tr("小格 6 mm"): (24, 16, 6.0, 0), tr("大格 20 mm"): (12, 8, 20.0, 192)}
 BOARDS = {k: cv2.aruco.CharucoBoard((w, h), s, s * .75, _D, np.arange(a, a + w * h // 2)) for k, (w, h, s, a) in SIZES.items()}

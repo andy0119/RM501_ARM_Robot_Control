@@ -192,8 +192,10 @@ AIR = .010                      # 經過物體上面時至少留的高度 (m)
 CAM = .12                       # 離外面鏡頭至少多遠 (m)
 
 
-def _hits(a, b, target, others, goal, eye):
-    """五軸一起從 a 走到 b，夾爪和手臂鏡頭途中會不會碰到桌上的東西或外面鏡頭。"""
+def _hits(a, b, target, others, goal, eye, carry=0.0):
+    """五軸一起從 a 走到 b，夾爪和手臂鏡頭途中會不會碰到桌上的東西或外面鏡頭。
+    carry = 夾著的東西在指尖下面有多長 (m)，它也不能碰到桌面和別的東西。"""
+    z0 = fk(a)[2]
     n = max(2, int(max(abs(u - v) for u, v in zip(a, b)) / 1.5) + 1)
     for k in range(n + 1):
         q = [u + (v - u) * k / n for u, v in zip(a, b)]
@@ -205,14 +207,18 @@ def _hits(a, b, target, others, goal, eye):
         if eye is not None and (np.hypot(np.hypot(*(P - eye[:2]).T), z - s * sin(radians(p)) - eye[2]) < CAM).any():
             return True
         near = np.linalg.norm(np.array([x, y, z]) - goal) < .025        # 已經在物體前面，接下來就是直直伸過去
-        for t in others + ([] if near else [target]):
+        h[0] = min(h[0], z - carry)
+        if carry and not near and z < min(carry, z0 - 1e-6):
+            return True
+        for t in others + ([] if near or target is None else [target]):
             if ((h < t.h + AIR) & (np.hypot(*(P - (t.x, t.y)).T) < r + np.hypot(*t.size) / 2000)).any():
                 return True
     return False
 
 
-def journey(q0, v, t, others=(), eye=None):
-    """從現在的姿勢 q0 到夾之前的位置 v.pre，要依序經過的姿勢。直接過去會碰到東西就先抬高。eye = 外面鏡頭的位置。"""
+def journey(q0, v, t, others=(), eye=None, carry=0.0):
+    """從現在的姿勢 q0 到夾之前的位置 v.pre，要依序經過的姿勢。直接過去會碰到東西就先抬高。eye = 外面鏡頭的位置。
+    去放的時候 t = None，carry 是夾著的東西在指尖下面有多長。"""
     goal, others = np.array(fk(v.pre)[:3]), list(others)
 
     def up(q, d):
@@ -234,9 +240,74 @@ def journey(q0, v, t, others=(), eye=None):
                 check_clearance(a, b)
         except Unreachable:
             continue
-        if not any(_hits(a, b, t, others, goal, eye) for a, b in zip([q0] + w, w)):
+        if not any(_hits(a, b, t, others, goal, eye, carry) for a, b in zip([q0] + w, w)):
             return w
     raise Unreachable(tr("找不到不會碰到東西的路徑，請先把手臂抬高或移開旁邊的東西"))
+
+
+# ---------- 放下 ----------
+GAP = .002                      # 放開時離桌面多高 (m)，才不會壓到桌面
+SLOTS = 4                       # 放置點左右各可以多放幾個
+
+
+def can_place(x, y):
+    """手臂能不能把東西放到這裡 (用一般方塊的高度試)。"""
+    for pitch in range(-90, -44, 5):
+        try:
+            v = Grasp(0, x, y, .014, pitch, 0, 0, ik(x, y, .014, pitch, 0), 0, 0, {})
+        except Unreachable:
+            continue
+        if lowest(v.q) > -.001 and before(v):
+            return True
+    return False
+
+
+def hang(t, v):
+    """夾著 t 的時候，指尖下面最多有多長 (m)。路上夾爪會改變斜度，所以算最長的方向。"""
+    return float(np.hypot(max(v.z, t.h - v.z), np.hypot(*t.size) / 2000))
+
+
+def moved(t, v, x, y):
+    """用夾法 v 夾著 t，指尖移到 (x, y) 以後 t 會在哪裡。底座轉多少，東西就跟著轉多少。"""
+    a = atan2(y, x) - atan2(v.y, v.x)
+    R, o, to = np.array([[cos(a), sin(a)], [-sin(a), cos(a)]]), np.array([v.x, v.y]), np.array([x, y])
+    top, low = [np.column_stack([(p[:, :2] - o) @ R + to, p[:, 2]]) for p in (t.top, t.low)]
+    out = type(t)(t.edge, top, low, t.h)
+    out.color = t.color
+    return out, degrees(a)
+
+
+def place(t, v, spot, others=(), keep=()):
+    """把用 v 夾著的 t 放到 spot (x, y)。那裡有東西就往旁邊排開。keep = 要留給別人的位置。
+    斜度和 A5 都和夾的時候一樣，放下去才會是平的。回傳 Grasp，多一個 .thing = 放好之後的物體。"""
+    step = C.GRIPPER["open"] / 2 + C.GRIPPER["thick"] + np.hypot(*t.size) / 2 + 5
+    s = np.array(spot, float)
+    side, tall, full, k = np.array([-s[1], s[0]]) / np.hypot(*s), max([o.h for o in others] + [0]) * 1000, False, np.ones((17, 17), np.uint8)
+    for i in sorted(range(-SLOTS, SLOTS + 1), key=lambda i: (abs(i), -i)):
+        x, y = map(float, s + side * i * step / 1000)
+        if i and any(np.hypot(x - a, y - b) < step / 1000 for a, b in keep):
+            continue
+        thing, turned = moved(t, v, x, y)
+        o = np.array([x, y])
+        other = np.zeros((int(2 * HALF / MM),) * 2, np.uint8)
+        for n in others:
+            if np.hypot(n.x - x, n.y - y) < HALF / 1000:
+                other |= _fill(n, o)
+        turn = (v.turn + turned) % 180
+        if v.pitch > -90 and other.any():
+            other = _reachover(other, o / np.hypot(*o), tall / tan(radians(-v.pitch)))
+        if other.any() and (_blocked(other, 0, 0, turn) or (cv2.dilate(other, k) & _fill(thing, o)).any()):
+            full = True
+            continue
+        try:
+            out = Grasp(v.score, x, y, v.z + GAP, v.pitch, v.roll, v.width, ik(x, y, v.z + GAP, v.pitch, v.roll), turn, v.lean, {})
+        except Unreachable:
+            continue
+        out.pre, out.thing, out.no = before(out), thing, i
+        if lowest(out.q) < -.001 or not out.pre or _hits(out.pre, out.pre, None, [thing] + list(others), np.zeros(3), None):
+            continue
+        return out
+    raise Unreachable(tr("放置點放滿了，請先收走，再到「放置點」按「收走了」") if full else tr("用這種夾法，手臂放不到放置點，請把放置點移近一點或遠一點"))
 
 
 def _reachover(other, u, mm):

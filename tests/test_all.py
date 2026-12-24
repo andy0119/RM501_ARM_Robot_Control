@@ -376,6 +376,22 @@ else:
     w = GR.journey([30, -25, -65, -88, 0], g, t, [box]); ok("自動路徑：到物體前面", max(abs(a - b) for a, b in zip(w[-1], g.pre)) < 1e-9, len(w))
     low = [30, -62, -48, -60, 0]; tall = [block(.36, .10, .012, .012, 0, .05)]; w2 = GR.journey(low, GR.grasps(t, [], low)[0], t, tall)
     ok("  中間有高的東西會先抬高", len(w2) > 1 and len(GR.journey(low, GR.grasps(t, [], low)[0], t)) == 1, [[round(a) for a in q] for q in w2])
+    from rm501 import places as PL, tags as TG
+    b = PL.block(.45, -.05, 24, 20, 30, .024); b.color = "紅"; v = GR.grasps(b, [], C.HOME_POSE)[0]; spot = (.38, .22); put = []
+    for i in range(3):
+        d = GR.place(b, v, spot, put, [(.33, .33)]); way = GR.journey(v.pre, d, None, put, None, GR.hang(b, v))
+        M = HE.hand(d.q) @ np.linalg.inv(HE.hand(v.q)); at = np.column_stack([b.low, [1] * 4]) @ M[:3].T        # 夾爪帶著方塊走，實際會到哪裡
+        ok("放置：第 %d 個放平、位置和算的一樣" % (i + 1), np.ptp(at[:, 2]) < 1e-4 and abs(at[0, 2] - GR.GAP) < 1e-4 and np.abs(at[:, :2] - d.thing.low[:, :2]).max() < 1e-3 and way, at.tolist()); put.append(d.thing)
+    ok("  第一個在放置點上，其他往旁邊排開", np.hypot(put[0].x - .38, put[0].y - .22) < .004 and min(np.hypot(m.x - n.x, m.y - n.y) for m in put for n in put if m is not n) > .05, [(p.x, p.y) for p in put])
+    ok("  不會佔到別的顏色的位置", min(np.hypot(p.x - .33, p.y - .33) for p in put) > .05)
+    err("  放滿了會說", lambda: [put.append(GR.place(b, v, spot, put).thing) for _ in range(12)], Unreachable, "放滿"); err("  太遠放不到", lambda: GR.place(b, v, (.70, 0)), Unreachable, "放不到")
+    fp = os.path.join(tempfile.mkdtemp(), "calib", "places.json"); s1 = PL.Places(fp); s1.set({"紅": (.38, .22), "藍": (.33, .33)}); s1.add("紅", put[0]); s2 = PL.Places(fp)
+    ok("  放置點存檔再讀回來", s2.spot == s1.spot and s2.has(put[0]) and abs(s2.put["紅"][0].size[0] - 24) < .1, s2.spot); s2.clear("紅"); ok("  收走了", not PL.Places(fp).all())
+    err("  兩個放置點太近", lambda: s1.set({"紅": (.38, .22), "藍": (.38, .24)}), ValueError, "太近"); err("  放置點太遠", lambda: s1.set({"紅": (.9, 0)}), ValueError, "放不到"); ok("  不行就維持原本的", s1.spot["藍"] == (.33, .33))
+    sw = TG.sweeps(room.cams["hand"], cal); sp = sorted(TG._span(a, room.cams["hand"], cal) for a in sw)
+    ok("標籤：掃描範圍沒有空隙", sp[0][0] <= TG.REACH[0] and sp[-1][1] >= .5 and all(m[1] >= n[0] for m, n in zip(sp, sp[1:])), sp)
+    a = HE.look(np.array(cal["hand"]), .384, .215, 0, C.HOME_POSE); f = [TG.find(room.view("hand", a), HE.camera(cal, "hand", a), room.cams["hand"], cal, k) for k in (False, True)]
+    ok("  讀得到編號和位置", all(list(k) == ["紅"] and np.hypot(k["紅"][0] - .38, k["紅"][1] - .22) < .001 for k in f), f); ok("  每個編號一種顏色", len({TG.color(k) for k in C.TAGS}) == len(C.TAGS) == 10 and TG.color(33) is None and TG.number("藍") == 2)
     ok("  看得出顏色", [HE.color_name(HE.cv2.cvtColor(np.uint8([[c]]), HE.cv2.COLOR_RGB2LAB)[0, 0]) for c in ((200, 40, 30), (30, 110, 60), (35, 60, 170), (215, 200, 40), (20, 20, 20), (240, 240, 240))] == ["紅", "綠", "藍", "黃", "黑", "白"])
     e = HE.Tracker(block(.40, 0, .012, .012, 0), 0.0); rng = np.random.default_rng(1)
     for i in range(1, 31):          # 兩個一樣的方塊，一個每秒 60 mm 往 Y 走，另一個停在旁邊

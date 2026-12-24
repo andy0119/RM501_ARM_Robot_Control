@@ -249,7 +249,15 @@ Turns points in the picture into arm X, Y, Z. The outside camera (eye-to-hand) f
 4. **Confirm**: press "Check with arm cam". The arm camera moves over, measures again and shows the difference between the two cameras in mm. The blue boxes in the picture show where the two fingers go; "Next grip" switches to another way. 
 5. **Pick**: once an object is found, the program works out the whole path: from where the arm is now to just in front of the object, straight in, grip, straight back. If going directly would hit the table or something nearby, it lifts first. The path is the blue line in "3D View". Press "Pick it up" to run it (it asks before moving); "Move near" only goes to the front of the object, "Add to program" writes the whole path into the program. **The program cannot see or avoid things outside the camera picture; look before it moves**
 
-After gripping, the arm stays there holding the object. Move it to where it should go and press "FALSE open" before picking the next one
+Set where objects go under "Drop spots". For a colour without a drop spot the arm stays there holding the object: move it to where it should go and press "FALSE open" before picking the next one
+
+**Drop spots**: one place for each colour. Press "Drop spots" to open the window. There are three ways to set them:
+
+- **ArUco tags**: press "Print tags" to print `aruco_tags_A4.pdf`, cut the tags out and stick them flat where the objects should go. 1 red, 2 blue, 3 green, 4 yellow, 5 orange, 6 purple, 7 pink, 8 black, 9 grey, 10 white; change this in `TAGS` in `config.py`. Press "Find tags" and the arm camera sweeps the table 30 to 50 cm from the base (A1 from -50 to 50 degrees, see `TAG_SWEEP`) and stops above each tag to measure it. Or move the camera above a tag yourself and press "Read tags in view"
+- **Numbers**: enter X and Y (mm) and press "Save". X is in front of the arm, Y is sideways, positive to the left when you stand behind the arm
+- **Arm position**: move the fingertips to the place and press "Use arm position" for that colour
+
+Then "Pick it up" picks the object, carries it over, places it and backs off. A second object of the same colour goes next to the first, about 6 cm apart, so leave room beside the tag. After taking the objects away press "Cleared" so the next one starts on the tag again. The place must be as high as the table the object was picked from. Stick the tags on before pressing "Empty table". The result is stored in `calib/places.json`
 
 **Choosing what to pick**: every object in the picture has a number, and the list shows its colour, position and size. Press "Colour" to choose which colour to pick. With red chosen it takes the largest red object; if there is none it says so and does not take another colour. You can also click an object in the left picture. The program does not know what an object is, only its colour, size and position. Red, orange, yellow, green and blue work best; white and purple are easily changed by the lighting
 

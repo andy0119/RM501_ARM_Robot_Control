@@ -29,6 +29,7 @@ class VisionTab:
         self.cal, self.empty, self.found, self.sel, self.good = None, None, [], None, None
         self.near, self.ways, self.pick, self.why, self.around = [], [], 0, "", []      # 旁邊的東西、夾法、選第幾種、不能夾的原因
         self.way_there, self.steps, self.secs = [], [], 0.0       # 自動產生的路徑
+        self.places, self.drop, self.way_drop, self.more, self.spots = None, None, [], [], None       # 放置點、放下的姿勢、去放的路徑
         self.fps, self.follow, self.stat, self.moving = C.TRACK_FPS, None, (0.0, 0.0, 0.0), 0.0
         self.draws, self.due, self.imgs, self.ready, self.later = {}, 0.0, {}, False, []
         btn, row = panel.btn, self.row
@@ -63,7 +64,7 @@ class VisionTab:
         row(tr("3 確認"))
         self.add(tr("手臂鏡頭確認"), self.confirm, GREEN)
         row(tr("4 夾取"))
-        for t, f, c in ((tr("換夾法"), self.next_way, KEY), (tr("移到前面"), self.above, KEY), (tr("去夾"), self.pickup, GREEN), (tr("寫進程式"), self.write, KEY)):
+        for t, f, c in ((tr("換夾法"), self.next_way, KEY), (tr("移到前面"), self.above, KEY), (tr("放置點"), self.open_spots, KEY), (tr("去夾"), self.pickup, GREEN), (tr("寫進程式"), self.write, KEY)):
             self.add(t, f, c)
         self.note = tk.Label(box, text="", bg=CARD, fg=TXT, font=(F, 10), anchor="nw", justify="left", wraplength=580)
         self.note.pack(fill="both", expand=True, padx=4, pady=4)
@@ -104,6 +105,8 @@ class VisionTab:
                 raise RuntimeError(tr("還沒安裝影像套件，請按「安裝套件」(%s)") % e)
             import cv2
             cv2.setNumThreads(2)            # 留一點電腦速度給手臂的控制迴圈
+            from . import places
+            self.places = places.Places(None if self.p.sim else places.FILE)        # 模擬的不存檔
             self.H, self.cal = handeye, None if self.p.sim else handeye.load()
         return self.H
 
@@ -410,6 +413,7 @@ class VisionTab:
         if self.room:
             self.room.show = "none"
             self.room.fill()
+            self.places.put.clear()
 
         def go():
             self.empty = self.H.Small(self.snap("out"))
@@ -424,7 +428,7 @@ class VisionTab:
         def go():
             q = list(self.p.r.fb)
             self.near = H.things(self.snap("out"), H.camera(self.cal, "out", q), self.lens["out"], self.cal, h, self.empty, cut=True)
-            self.found = [t for t in self.near if not t.part]
+            self.found = self.loose(self.near)
             self.sel, self.good, self.moving = self.wanted(), None, 0.0
             self.plan()
 
@@ -432,6 +436,10 @@ class VisionTab:
             self.later.append(self.list)
             return tr("找到 %d 個物體") % len(self.found)
         self.p.work(tr("找物體中"), go, done)
+
+    def loose(self, near):
+        """可以夾的：整個看得到，而且不是已經放好的。"""
+        return [t for t in near if not t.part and not self.places.has(t)]
 
     def ask_color(self):
         """選要夾什麼顏色的選單。"""
@@ -481,7 +489,9 @@ class VisionTab:
             g = self.ways[self.pick]
             t += tr("\n夾法 %d/%d　%.0f 分　寬 %.0f mm　RX %.0f°　RY %.0f°　兩指高低差 %.0f°") % (self.pick + 1, len(self.ways), g.score, g.width, g.roll, -g.pitch, abs(g.lean))
             if self.way_there:
-                t += tr("\n路徑已算好：%d 個動作，大約 %.0f 秒，「3D 軌跡」的藍線就是。按「去夾」執行") % (len(self.steps), self.secs)
+                d = self.drop
+                t += tr("\n路徑已算好：夾好後放到 X %.0f Y %.0f，大約 %.0f 秒。藍線在「3D 軌跡」，按「去夾」執行") % (d.x * 1000, d.y * 1000, self.secs) if d else (
+                    tr("\n路徑已算好：夾好後停在原地，大約 %.0f 秒。要自動放就按「放置點」設定%s色放哪裡") % (self.secs, self.sel.color))
         if self.why:
             t += tr("\n不能夾：%s") % self.why
         if not self.sel:
@@ -547,12 +557,12 @@ class VisionTab:
     def plan(self, more=()):
         """算出怎麼夾最好。more = 手臂鏡頭看到旁邊還有什麼。"""
         from . import grasp
-        t = self.good or self.sel
+        t, self.more = self.good or self.sel, list(more)
         self.ways, self.pick, self.why, self.way_there = [], 0, "", []
         if not t:
             return
         mine = max(15, t.size[0] / 2) / 1000
-        self.around = [v for v in self.near if v is not self.sel and (v.x - t.x) ** 2 + (v.y - t.y) ** 2 > mine ** 2] + list(more)
+        self.around = [v for v in self.near if v is not self.sel and (v.x - t.x) ** 2 + (v.y - t.y) ** 2 > mine ** 2] + self.more + self.places.all()
         try:
             self.ways = grasp.grasps(t, self.around, self.p.r.fb)
         except ValueError as e:                 # Unreachable 也是 ValueError
@@ -567,14 +577,20 @@ class VisionTab:
     def find_path(self):
         """從手臂現在的姿勢，自動產生去夾的整段路徑，並檢查每一步。畫在 3D 軌跡 (藍線)。"""
         from . import grasp
-        self.why, self.way_there = "", []
+        self.why, self.way_there, self.drop, self.way_drop = "", [], None, []
         q, xy = self.p.start()
         try:
             eye = [v[3] for v in self.cal["out"][:3]] if self.cal["out"] else None
-            self.way_there = grasp.journey(q, self.ways[self.pick], self.good or self.sel, self.around, eye)
+            g, t = self.ways[self.pick], self.good or self.sel
+            self.way_there = grasp.journey(q, g, t, self.around, eye)
+            at = self.places.spot.get(self.sel.color)
+            if at:                                  # 這個顏色有放置點，就接著算怎麼放
+                self.drop = grasp.place(t, g, at, self.around, self.places.others(self.sel.color))
+                self.drop.thing.color = self.sel.color
+                self.way_drop = grasp.journey(g.pre, self.drop, None, self.around, eye, grasp.hang(t, g))
             steps = P.check(self.program(), q, xy)
         except ValueError as e:
-            self.why, self.way_there = str(e), []
+            self.why, self.way_there, self.drop, self.way_drop = str(e), [], None, []
             return
         self.steps = [s for s in steps if s["type"] != "set"]
         self.secs = self.took(steps, q)
@@ -594,14 +610,17 @@ class VisionTab:
         return out
 
     def program(self, base=(0.0, 0.0, 0.0, 0.0), tool=0.0, n=1):
-        """整段路徑的程式：過去、直直伸過去、夾緊、直直退回來。"""
-        g, out = self.ways[self.pick], []
-        for i, q in enumerate((g.pre, g.q)):
+        """整段路徑的程式：過去、直直伸過去、夾緊、直直退回來。有放置點的話再過去、放下、退開。"""
+        g, d, out = self.ways[self.pick], self.drop, []
+        for i, q in enumerate((g.pre, g.q) + ((d.pre, d.q) if d else ())):
             x, y, z, a = fk(q, tool)
             x, y, z = P.to_base(x, y, z, base)
             out.append("P%d = {X %.1f, Y %.1f, Z %.1f, RX %.1f, RY %.1f}" % (n + i, x * 1000, y * 1000, z * 1000, q[4], -a))
         via = [P.ptp_text(q) for q in self.way_there[:-1]]
-        return "\n".join(out + ["GRIP FALSE"] + via + ["PTP P%d" % n, "LIN P%d" % (n + 1), "GRIP TRUE", "LIN P%d" % n])
+        out += ["GRIP FALSE"] + via + ["PTP P%d" % n, "LIN P%d" % (n + 1), "GRIP TRUE", "LIN P%d" % n]
+        if d:
+            out += [P.ptp_text(q) for q in self.way_drop[:-1]] + ["PTP P%d" % (n + 2), "LIN P%d" % (n + 3), "GRIP FALSE", "LIN P%d" % (n + 2)]
+        return "\n".join(out)
 
     def way(self):
         """現在選的夾法。"""
@@ -663,18 +682,39 @@ class VisionTab:
         if self.p.r.grip:                       # 路徑一開始會打開夾爪，夾著的東西會掉下來
             raise RuntimeError(tr("夾爪還夾著東西。先移到要放的地方，按「FALSE 打開」，再夾下一個"))
         g = self.path_now()
-        p, text = self.p, self.program()
-        if not self.ready_to_move(tr("手臂會自己走過去夾起來，再退回物體前面，大約 %.0f 秒。\n鏡頭畫面以外的東西程式看不到，請先看路上有沒有東西擋住") % self.secs + self.unsure()):
+        p, text, d, color = self.p, self.program(), self.drop, self.sel.color
+        what = tr("手臂會自己走過去夾起來，再放到 X %.0f Y %.0f，大約 %.0f 秒。") % (d.x * 1000, d.y * 1000, self.secs) if d else tr("手臂會自己走過去夾起來，再退回物體前面，大約 %.0f 秒。") % self.secs
+        if not self.ready_to_move(what + tr("\n鏡頭畫面以外的東西程式看不到，請先看路上有沒有東西擋住") + self.unsure()):
             return
+        last, put = len(text.splitlines()), []
+
+        def on_line(line, n):
+            if d and line >= last and not put:      # 已經放開了。就算之後中止，也要記得那裡有東西
+                put.append(1)
+                self.places.add(color, d.thing)
+                if self.room:
+                    self.room.take(g.x, g.y, (d.thing.x, d.thing.y, d.thing.angle))
 
         def done():
-            if self.room:
+            if self.room and not d:
                 self.room.take(g.x, g.y)
             self.found, self.sel, self.good, self.ways, self.way_there = [], None, None, [], []         # 物體已經不在原位
-            self.later.append(lambda: self.tell(tr("夾好了，停在物體原本位置的前面。先移到要放的地方，按「FALSE 打開」，再夾下一個")))
+            if d:
+                self.later.append(lambda: (self.spots and self.spots.fill(), self.tell(tr("%s色的放好了，那裡有 %d 個。要夾下一個就再按「找物體」") % (color, len(self.places.put[color])))))
+            else:
+                self.later.append(lambda: self.tell(tr("夾好了，停在物體原本位置的前面。先移到要放的地方，按「FALSE 打開」，再夾下一個")))
             return tr("路徑完成")
         p.view.trail.clear()
-        p.work(tr("去夾物體"), lambda: P.run(p.r, text, p.halt), done)
+        p.work(tr("去夾物體"), lambda: P.run(p.r, text, p.halt, on_line), done)
+
+    def open_spots(self):
+        """設定每種顏色放哪裡。"""
+        from .spots import Spots
+        self.open()
+        if self.spots and self.spots.w.winfo_exists():
+            self.spots.w.lift()
+        else:
+            self.spots = Spots(self)
 
     def write(self):
         """把自動產生的路徑寫進路徑程式，可以再改。"""
@@ -751,7 +791,7 @@ class VisionTab:
                     return
                 v = eye.speed()
                 self.moving = float((v[0] ** 2 + v[1] ** 2) ** .5)
-                self.near, self.found = found, [t for t in found if not t.part]
+                self.near, self.found = found, self.loose(found)
                 if got:
                     self.sel = got
                 rate = 1 / max(.001, when - last) if last and not rate else .9 * rate + .1 / max(.001, when - last) if last else 0.0

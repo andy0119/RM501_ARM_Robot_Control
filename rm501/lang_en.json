@@ -493,5 +493,9 @@
  "底板校正完成，現在在正中間。行程 X %d、Y %d counts": "Table calibrated, now in the middle. Travel X %d, Y %d counts",
  "底板自動校正中": "Calibrating the table",
  "請先按底板的「自動校正」": "Press the table's \"Auto cal\" first",
- "。請關掉底板的 S2、S4，不然底板會慢慢飄": ". Turn off S2 and S4, or the table will drift slowly"
+ "。請關掉底板的 S2、S4，不然底板會慢慢飄": ". Turn off S2 and S4, or the table will drift slowly",
+ "連線已經關閉，請重新連線": "The connection is closed. Connect again",
+ "斷電指令沒有送到！馬上按實體急停或關掉馬達電源 (%s)": "The power-off command did NOT get through! Press the physical emergency stop or cut motor power now (%s)",
+ "畫面更新出錯: %s": "Screen update error: %s",
+ "。原本的連線關閉時出錯: %s": ". Error while closing the old connection: %s"
 }

@@ -72,6 +72,31 @@ s, r = new(); r.enable(); r.start_joints([-30, 0, 0, 0, 0]); time.sleep(.2)
 f = r.hw.enc[0].read
 def slow(): r.hw.enc[0].read = f; time.sleep(.5); return f()
 r.hw.enc[0].read = slow; time.sleep(1); ok("迴圈卡頓 -> 故障並斷電", r.fault is not None and not any(out(s)), r.fault); r.close()
+# --- 通訊斷掉時的收尾 ---
+def cable(*a): raise IOError("cable")
+class Closing(SimSession):
+    closed = False
+    def close(self): self.closed = True
+class DeadDog:                                          # 看門狗已經不在
+    stdin = type("P", (), dict(close=cable, write=lambda s, b: 0, flush=lambda s: 0))()
+    def poll(self): return None
+    def wait(self, t): pass
+s = Closing(); r = Robot(session=s, simulate=True); r.hw.dog = DeadDog(); s.registers["pwm1"].write = cable
+err("通訊斷掉時關閉會說出來", r.close, IOError); ok("  連線還是有關掉", s.closed)
+err("  關閉後不能再開馬達", r.enable, has="重新連線"); ok("  馬達沒有開", not r.enabled)
+s = Closing(); del s.registers["pwm1"]; err("連線到一半失敗", lambda: Robot(session=s, simulate=True), KeyError); ok("  連線有關掉", s.closed)
+s, r = new(); r.enable(); r.move_joints([0, -5, 0, 0, 0]); import rm501.robot as RM
+class Fast:                                             # 時鐘快 2000 倍：很慢的長距離移動不能被當成逾時
+    monotonic = staticmethod(lambda: time.monotonic() * 2000); perf_counter, sleep = time.perf_counter, time.sleep
+RM.time = Fast
+try: r.move_joints([20, -5, 0, 0, 0]); ok("慢速長距離不會逾時", abs(r.fb[0] - 20) < .5)
+except RobotError as e: ok("慢速長距離不會逾時", False, e)
+RM.time = time
+for i in range(5):
+    for d in (1, -1) if i != 1 else (1,):                 # A2 往負的方向會先碰到桌面，下面另外測
+        r.jog(i, d); t = list(r.tgt); r.stop(); time.sleep(.3)
+        ok("按住微動走到極限 A%d %+d" % (i + 1, d), t[i] == (C.QMAX if d > 0 else C.QMIN)[i], t)
+r.move_joints([0, -80, -40, 0, 0]); r.jog(1, -1); t = r.tgt; r.stop(); ok("按住微動在桌面前停", C.QMIN[1] < t[1] < -80 and fk(t)[2] > -.011, (t[1], fk(t)[2])); r.close()
 from rm501 import path as P
 import tempfile
 s, r = new(); r.enable(); r.override = .03; r.start_joints([0, -20, 0, -90, 0]); time.sleep(1.5); v0 = r.fb[1]; time.sleep(1); ok("速度 3%", .4 < v0 - r.fb[1] < .7, round(v0 - r.fb[1], 2))
@@ -253,6 +278,9 @@ s, x = base(); ev = threading.Event(); threading.Timer(1.5, ev.set).start(); err
 ok("  停住並維持出力", max(abs(p - q) for p, q in zip(a, x.pos())) < 1100 and volts(s) == [C.XY_KP] * 2 and not x.homed, (a, x.pos()))
 s, x = base(); threading.Timer(1.5, x.off).start(); err("底板自動校正：斷電", x.home, RuntimeError, "斷電"); ok("  輸出 0 V", volts(s) == [0, 0])
 ok("底板範圍比限位小", all(1000 < t / 2 - l < .1 * t for l, t in zip(*_xy[:2])), _xy)
+s, x = base(); x.zero(); x.move([100, 100]); g = s.registers["gains"]; g.write = cable
+err("底板斷電：X 寫入失敗", x.off, IOError); ok("  Y 還是有斷電", volts(s)[1] == 0, volts(s))
+s, x = base(); s.xp = [7000.0, 0.0]; x.restore([7000.0, 0.0]); ok("底板接著用上次的位置：計數還留著也不會加兩次", max(abs(a - b) for a, b in zip(x.pos(), (7000, 0))) < 5 and x.homed, x.pos())
 s, r = new(); r.enable(); err("未合併時不能同一條路徑", lambda: P.run(r, S1 + XYS(0, 0), threading.Event()), P.PathError, "合併"); r.close()
 rd, wr = os.pipe(); s = SimSession()
 for i in range(1, 6): s.registers["emergency button%d" % i].write(True); s.registers["pwm%d" % i].write(200)

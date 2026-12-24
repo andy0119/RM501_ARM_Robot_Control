@@ -80,6 +80,7 @@ class ArmFpga:
                                         # 和主程式分開：關掉黑色視窗時，看門狗還活著才能斷電
                                         creationflags=0x08000000 if sys.platform == "win32" else 0, cwd=C._HERE)
             if self.dog.stdout.readline().strip() != b"ready":
+                self.dog.kill()
                 raise RuntimeError(tr("看門狗啟動失敗，為了安全不繼續"))
 
     def read(self):
@@ -137,10 +138,15 @@ class ArmFpga:
         try:
             self.off()
         finally:
-            if self.dog:
-                self.dog.stdin.close()
-                try:
-                    self.dog.wait(3)
-                except subprocess.TimeoutExpired:
-                    self.dog.kill()
-            self.s.close()      # 不重設 FPGA，編碼器位置會留著
+            try:
+                if self.dog:
+                    try:
+                        self.dog.stdin.close()
+                    except OSError:         # 看門狗已經不在了
+                        pass
+                    try:
+                        self.dog.wait(3)
+                    except subprocess.TimeoutExpired:
+                        self.dog.kill()
+            finally:
+                self.s.close()      # 不重設 FPGA，編碼器位置會留著

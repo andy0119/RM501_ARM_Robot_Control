@@ -215,7 +215,7 @@ def _pairs(s, allowed):
 
 # ---------- 文字 -> 語法 ----------
 def clean(s):
-    s = unicodedata.normalize("NFKC", s).replace(tr("−"), "-").replace("–", "-").replace(tr("、"), ",")   # 全形也可以
+    s = unicodedata.normalize("NFKC", s).replace("−", "-").replace("–", "-").replace("、", ",")   # 全形也可以
     return re.split(r";|//|#", s)[0].strip().upper()
 
 
@@ -555,8 +555,10 @@ def resolve(prog, q, xy=(0, 0)):
     """從姿勢 q 開始走一遍程式 (LOOP 只算一圈)。回傳 (動作, 最後的 q, 最後的 xy)。"""
     r, steps = start(prog, q, xy)
     if r.loop:
+        before = _state(r)
         steps = steps + _round(r)
-        _round(r)                               # 第二圈的起點不同，也先檢查一次
+        if _state(r) != before:
+            _round(r)                           # 第二圈的起點不同，也先檢查一次
     return steps, r.q, r.xy
 
 
@@ -671,7 +673,7 @@ def run(robot, text, stop, on_line=lambda line, n: None):
                 robot.start_track(t) if t else robot.start_joints(s["q"])
                 if stop.is_set():
                     alive()
-                robot.wait(3600, (lambda: on_line(t.line_now(), n)) if t else lambda: None)
+                robot.wait(poll=(lambda: on_line(t.line_now(), n)) if t else lambda: None)
             elif s["type"] == "xy":
                 robot.xy.move(s["xy"], stop)
             elif s["type"] == "grip":

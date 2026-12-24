@@ -51,10 +51,16 @@ class XY:
         self.gain[i].write(g)
 
     def off(self):
-        """增益 0 -> 輸出 0 V。"""
+        """增益 0 -> 輸出 0 V。一軸寫入失敗也要繼續關另一軸。"""
         self._kill.set()
+        err = None
         for i in (0, 1):
-            self._kp(i, 0.0)
+            try:
+                self._kp(i, 0.0)
+            except Exception as e:
+                err = e
+        if err:
+            raise err
 
     def zero(self):
         if self.moving:
@@ -70,6 +76,10 @@ class XY:
         if any(abs(e.read()) > 5 for e in self.enc):
             raise RuntimeError(tr("底板歸零失敗"))
         self.offset, self.homed = [0.0, 0.0], True
+
+    def restore(self, pos):
+        """接著用上次的位置。FPGA 沒有重新載入時計數會留著，所以要扣掉現在的讀數。"""
+        self.offset, self.homed = [p - e.read() for p, e in zip(pos, self.enc)], True
 
     def check(self, target):
         check_xy(target)
@@ -129,6 +139,7 @@ class XY:
             for i in (0, 1):
                 self.set[i].write(float(target[i] - self.offset[i]))
             time.sleep(0.4)
+            self._alive(None)                           # 最後這一刻被斷電，不能說到位
             p = self.pos()
             for i in (0, 1):
                 if abs(p[i] - target[i]) > C.XY_TOL:

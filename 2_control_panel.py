@@ -11,7 +11,7 @@ import sys
 import threading
 import time
 import tkinter as tk
-from math import hypot
+from math import hypot, isfinite
 from tkinter import filedialog, messagebox
 from rm501 import config as C
 from rm501 import camview, homing, links, scene
@@ -368,7 +368,7 @@ class Pendant:
                 v = {k: float(t.get()) for k, t in self.pv.items()}
             except ValueError:
                 raise ValueError(tr("模型的位置、角度、倍率都要填數字"))
-            if not .001 <= v[tr("倍率")] <= 1000 or any(abs(v[k]) > 5000 for k in "XYZ"):
+            if not .001 <= v[tr("倍率")] <= 1000 or not all(abs(v[k]) <= 5000 for k in ("X", "Y", "Z", tr("轉"))):
                 raise ValueError(tr("數字超出範圍"))
             p.pos, p.rot, p.scale = [v["X"] / 1000, v["Y"] / 1000, v["Z"] / 1000], v[tr("轉")], v[tr("倍率")]
             self.dragged(True)
@@ -439,7 +439,7 @@ class Pendant:
             o, b, q = joints([0] * 5, self.base_pos())[0], self.view.target, self.r.command()
             t = Track([Segment("lin", q, line(q, b[0] - o[0], b[1] - o[1], b[2])[-1], C.LIN_VMAX * 1000)])
             self.r.speed = 1.0
-            self.work(tr("走直線中"), lambda: (self.r.start_track(t), self.r.wait(600)), tr("到位"))
+            self.work(tr("走直線中"), lambda: (self.r.start_track(t), self.r.wait()), tr("到位"))
         self.try_(do)
 
     def clear_trail(self):
@@ -601,6 +601,8 @@ class Pendant:
             if t and only in (None, k):
                 try:
                     out[k] = float(t)
+                    if not isfinite(out[k]):
+                        raise ValueError
                 except ValueError:
                     raise ValueError(tr("%s 的「%s」不是數字") % (k.replace("B0", tr("底板 X")).replace("B1", tr("底板 Y")), t))
         if not out:
@@ -664,7 +666,7 @@ class Pendant:
         if self.inc is None:
             self.jogging = True
         else:
-            self.work(tr("移動中"), lambda: self.r.wait(600), tr("到位"))
+            self.work(tr("移動中"), self.r.wait, tr("到位"))
 
     def jog_base(self, i, d):
         self.idle()
@@ -722,6 +724,8 @@ class Pendant:
         for k in ("X", "Y", "Z", "RY"):
             try:
                 v[k] = float(self.goal[k].get())
+                if not isfinite(v[k]):
+                    del v[k]
             except ValueError:
                 pass
         for i, k in enumerate("XYZ"):
@@ -856,10 +860,13 @@ class Pendant:
     def kill(self):
         self.halt.set()
         self.jogging = False
-        self.try_(self.r.disable)
-        if self.xy:
-            self.try_(self.xy.off)
-        self.say(tr("已停止並斷電。手臂可能下墜"), "#ff8f8f")
+        bad = None
+        for off in (self.r.disable, self.xy.off) if self.xy else (self.r.disable,):
+            try:
+                off()
+            except Exception as e:
+                bad = e
+        self.say(tr("斷電指令沒有送到！馬上按實體急停或關掉馬達電源 (%s)") % bad if bad else tr("已停止並斷電。手臂可能下墜"), "#ff8f8f")
 
     # ---------- 連線 ----------
     def connect(self):
@@ -961,25 +968,36 @@ class Pendant:
         self.set_speed(self.pct)
 
     def use_xy(self):
-        self.r.close()
-        self.r = NoArm()
+        try:
+            self.r.close()
+        finally:                        # 後面就算連不上，也可以按「切回手臂」再試
+            self.r = NoArm()
+            self.mode.set(tr("切回手臂"))
         if self.sim:
             from rm501.sim import SimSession
             s = SimSession(arm=False, xy=True)
         else:
             s = open_session(C.XY_BITFILE)
-        self.xy = XY(s)
-        if self.memo:
-            self.xy.offset, self.xy.homed = self.memo, True
-        self.mode.set(tr("切回手臂"))
+        try:
+            x = XY(s)
+            if self.memo:
+                x.restore(self.memo)
+        except BaseException:
+            s.close()
+            raise
+        self.xy = x
         self.say(tr("底板模式。") + (tr("沿用剛才的底板位置") if self.memo else tr("請先按底板的「自動校正」")))
 
     def use_arm(self):
         x, self.xy = self.xy, None
         if x:
-            self.memo = x.pos() if x.homed else None
-            x.off()
-            x.s.close()
+            self.memo = None
+            try:
+                if x.homed:
+                    self.memo = x.pos()
+                x.off()
+            finally:
+                x.s.close()
         if self.sim:
             from rm501.sim import SimSession
             self.r = Robot(session=SimSession())
@@ -1214,6 +1232,14 @@ class Pendant:
     def tick(self):
         if not self.alive:
             return
+        try:
+            self.refresh()
+        except Exception as e:                      # 一次出錯不能讓畫面從此不更新
+            self.say(tr("畫面更新出錯: %s") % e, "#ff8f8f")
+        finally:
+            self.root.after(100, self.tick)
+
+    def refresh(self):
         r, arm = self.r, not isinstance(self.r, NoArm)
         if self.step_now != self.shown:
             self.shown = self.step_now
@@ -1277,7 +1303,6 @@ class Pendant:
                 self.root.after(10, f)
         elif r.fault:
             self.say(r.fault, "#ff8f8f")
-        self.root.after(100, self.tick)
 
     def switch_lang(self, new):
         """換語言要重新開啟程式。會回到模擬模式，所以馬達要先關。"""
@@ -1301,7 +1326,10 @@ class Pendant:
         if isinstance(self.r, NoArm) and self.xy:
             self.try_(self.xy.off)
             self.try_(self.xy.s.close)
-        self.r.close()
+        try:
+            self.r.close()
+        except Exception as e:          # 通訊斷了也要關得掉視窗，但要讓人知道馬達可能還有電
+            messagebox.showerror(tr("關閉"), tr("斷電指令沒有送到！馬上按實體急停或關掉馬達電源 (%s)") % e)
         self.root.destroy()
 
 
@@ -1470,7 +1498,10 @@ class Links:
                     f()
                 except Exception:
                     pass
-        old.close()
+        try:
+            old.close()
+        except Exception as e:
+            text += tr("。原本的連線關閉時出錯: %s") % e
         p.say(text)
 
 

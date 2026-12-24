@@ -42,11 +42,16 @@ class Robot:
             else:
                 session = open_session(C.ARM_BITFILE)
         real = not simulate and type(session).__name__ != "SimSession"
-        self.hw = ArmFpga(session, watchdog=real)
-        self.xy = XY(session) if supported(session) else None    # 合併後的 FPGA 檔才有
+        hw = None
+        try:
+            self.hw = hw = ArmFpga(session, watchdog=real)
+            self.xy = XY(session) if supported(session) else None    # 合併後的 FPGA 檔才有
+            self.fb = counts_to_deg(hw.read())
+        except BaseException:                       # 開到一半失敗：連線要關掉，不然下次連不上
+            (hw or session).close()
+            raise
         self.core, self.speed, self.override = Core(), 1.0, 0.1   # 實際速度 = speed x override
         self.enabled = self.go = False
-        self.fb = counts_to_deg(self.hw.read())
         self.tgt, self.pwm = list(self.fb), [0] * 5
         self.sensor, self.period = [False] * 5, 0.0
         self.fixed = self.watch = self.hit = None   # 自動校正用：固定速度、要看的感測器、觸發時的編碼器
@@ -141,6 +146,8 @@ class Robot:
         with self._lock:
             if self.enabled:
                 return
+            if self._stop.is_set():                 # 控制迴圈已經結束，開了也沒有人在控制
+                raise RobotError(tr("連線已經關閉，請重新連線"))
             self.core.fault = None
             self.fb = counts_to_deg(self.hw.read())
             self.core.sync(self.fb)
@@ -209,7 +216,8 @@ class Robot:
             self.tgt, self.go = list(track.qs[-1]), True
             self.core.moving = True
 
-    def wait(self, timeout=600, poll=lambda: None):
+    def wait(self, timeout=None, poll=lambda: None):
+        """等到停下來。速度 1% 時轉一圈要一小時，所以預設不限時間；卡住會由追隨誤差擋下來。"""
         t0, still = time.monotonic(), 0
         while still < 5:
             time.sleep(C.PERIOD)
@@ -221,7 +229,7 @@ class Robot:
                     raise RobotError(tr("移動被中止"))
                 still = 0 if self.core.moving else still + 1
                 tgt, fb = self.tgt, self.fb
-            if time.monotonic() - t0 > timeout:
+            if timeout is not None and time.monotonic() - t0 > timeout:
                 self.stop()
                 raise RobotError(tr("移動逾時，已停住"))
         time.sleep(0.3)
@@ -238,34 +246,39 @@ class Robot:
 
     def jog(self, i, sign):
         """連續微動：往一個方向一直走，直到 stop()、極限，或快碰到桌面。"""
-        with self._lock:
-            if not self.enabled:
-                raise RobotError(self.fault or tr("請先啟用馬達"))
-            q, best = list(self.core.ref), None
-            end = C.QMAX[i] if sign > 0 else C.QMIN[i]
-            while q[i] != end:
-                q = list(q)
-                q[i] = min(end, q[i] + 1) if sign > 0 else max(end, q[i] - 1)
-                try:
-                    check_limits(q)
-                    check_clearance(self.core.ref, q)
-                except ValueError:
-                    break
-                best = q
-            if best is None:
-                raise RobotError(tr("A%d 已到極限或太靠近桌面") % (i + 1))
-            self.speed = 1.0
-            self.start_joints(best)
+        if not self.enabled:
+            raise RobotError(self.fault or tr("請先啟用馬達"))
+        q, end, best = self.command(), C.QMAX[i] if sign > 0 else C.QMIN[i], None    # 計算時不能鎖住控制迴圈
 
-    def move_joints(self, q, timeout=600):
+        def go(v):
+            t = q[:i] + [v] + q[i + 1:]
+            check_limits(t)
+            check_clearance(q, t)
+            return t
+        v = q[i]
+        try:
+            best = go(end) if v != end else None        # 大多可以直接到極限
+        except ValueError:
+            try:
+                while v != end:                         # 不行才一度一度找
+                    v = min(end, v + 1) if sign > 0 else max(end, v - 1)
+                    best = go(v)
+            except ValueError:
+                pass
+        if best is None:
+            raise RobotError(tr("A%d 已到極限或太靠近桌面") % (i + 1))
+        self.speed = 1.0
+        self.start_joints(best)
+
+    def move_joints(self, q, timeout=None):
         self.start_joints(q)
         self.wait(timeout)
 
-    def move_xyz(self, x, y, z, pitch=None, roll=0.0, timeout=600):
+    def move_xyz(self, x, y, z, pitch=None, roll=0.0, timeout=None):
         """指尖移到座標 (m)。走的是關節路徑，不是直線，也沒有避障。"""
         self.move_joints(ik(x, y, z, pitch, roll), timeout)
 
-    def move_line(self, x, y, z, pitch=None, roll=None, timeout=600):
+    def move_line(self, x, y, z, pitch=None, roll=None, timeout=None):
         """指尖走直線到座標 (m)。"""
         q = self.command()
         self.start_track(Track([Segment("lin", q, line(q, x, y, z, pitch, roll)[-1], C.LIN_VMAX * 1000)]))

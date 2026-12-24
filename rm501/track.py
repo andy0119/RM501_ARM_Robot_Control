@@ -57,7 +57,7 @@ class Track:
         self.n = n = max(8, min(20000, ceil(t / STEP)))
         self.h = h = t / n
         self.qs, acc, k = [], [], 0
-        low0 = min(-.01, lowest(segs[0].q0, segs[0].tool))
+        low0, tool = min(-.01, lowest(segs[0].q0, segs[0].tool)), max(g.tool for g in segs)
         for j in range(n + 1):
             u = t if j == n else j * h
             while k + 1 < len(pieces) and u >= pieces[k + 1][0]:
@@ -65,7 +65,7 @@ class Track:
             q = list(segs[-1].q1) if j == n else pieces[k][2](u - pieces[k][0])
             if len(segs) > 1:
                 check_limits(q)
-                if lowest(q, max(g.tool for g in segs)) < low0 - 1e-6:
+                if lowest(q, tool) < low0 - 1e-6:
                     raise Unreachable(tr("圓滑通過時會低於桌面，請拿掉 CONT 或把數字改小"))
             self.qs.append(q)
             acc.append(pieces[k][3])

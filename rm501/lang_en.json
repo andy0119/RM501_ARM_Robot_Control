@@ -589,7 +589,7 @@
  "去夾": "Pick it up",
  "\n路徑已算好：%d 個動作，大約 %.0f 秒，「3D 軌跡」的藍線就是。按「去夾」執行": "\nPath ready: %d moves, about %.0f s, the blue line in \"3D View\". Press \"Pick it up\" to run it",
  "手臂會自己走過去夾起來，再退回物體前面，大約 %.0f 秒。\n鏡頭畫面以外的東西程式看不到，請先看路上有沒有東西擋住": "The arm will go there, grip the object and back off to just in front, about %.0f s.\nThe program cannot see things outside the camera picture. Check that nothing is in the way",
- "夾好了，停在物體原本位置的前面。要夾下一個就再按「找物體」": "Picked up. The arm is in front of where the object was. For the next one press \"Find objects\" again",
+ "夾好了，停在物體原本位置的前面。先移到要放的地方，按「FALSE 打開」，再夾下一個": "Picked up. The arm is in front of where the object was. Move to where it should go and press \"FALSE open\" before picking the next one",
  "去夾物體": "Picking up the object",
  "找不到不會碰到東西的路徑，請先把手臂抬高或移開旁邊的東西": "No path without hitting something. Raise the arm first or move the things nearby",
  "\n要夾別的就點左邊畫面，再按「手臂鏡頭確認」": "\nTo pick another one, click it in the left picture, then press \"Check with arm cam\"",
@@ -602,5 +602,10 @@
  "黃": "yellow",
  "綠": "green",
  "藍": "blue",
- "紫": "purple"
+ "紫": "purple",
+ "都可以 (夾最大的)": "any (largest first)",
+ "顏色：%s": "Colour: %s",
+ "都可以": "any",
+ "沒有看到%s色的物體。換顏色，或點左邊畫面自己選": "No %s object in view. Choose another colour, or click one in the left picture",
+ "夾爪還夾著東西。先移到要放的地方，按「FALSE 打開」，再夾下一個": "The gripper is still holding something. Move to where it should go, press \"FALSE open\", then pick the next one"
 }

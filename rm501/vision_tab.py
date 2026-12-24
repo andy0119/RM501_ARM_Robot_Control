@@ -47,6 +47,7 @@ class VisionTab:
         self.link = self.add(tr("接上鏡頭"), self.connect, GREEN)
         self.add(tr("鏡頭校正"), self.open_lens)
         self.add(tr("安裝套件"), self.install)
+        self.speed = self.add("%d fps" % self.fps, self.next_rate)
         self.count = row(tr("1 算座標"))
         for t, f, c in ((tr("拍這個姿勢"), self.shoot, KEY), (tr("自動拍"), self.auto, GREEN), (tr("計算"), self.solve, GREEN), (tr("重來"), self.reset, KEY)):
             self.add(t, f, c)
@@ -55,9 +56,10 @@ class VisionTab:
         self.tall = tk.StringVar(value="24")
         panel.entry(self.line, self.tall, 5).pack(side="left")
         self.add(tr("拍空桌面"), self.shoot_empty)
+        self.color = self.add("", self.ask_color)
+        self.choose_color(None)
         self.add(tr("找物體"), self.search, GREEN)
         self.chase = self.add(tr("追蹤"), self.toggle_follow)
-        self.speed = self.add("%d fps" % self.fps, self.next_rate)
         row(tr("3 確認"))
         self.add(tr("手臂鏡頭確認"), self.confirm, GREEN)
         row(tr("4 夾取"))
@@ -407,6 +409,7 @@ class VisionTab:
         self.need("out")
         if self.room:
             self.room.show = "none"
+            self.room.fill()
 
         def go():
             self.empty = self.H.Small(self.snap("out"))
@@ -422,7 +425,7 @@ class VisionTab:
             q = list(self.p.r.fb)
             self.near = H.things(self.snap("out"), H.camera(self.cal, "out", q), self.lens["out"], self.cal, h, self.empty, cut=True)
             self.found = [t for t in self.near if not t.part]
-            self.sel, self.good, self.moving = self.found[0] if self.found else None, None, 0.0
+            self.sel, self.good, self.moving = self.wanted(), None, 0.0
             self.plan()
 
         def done():
@@ -430,18 +433,49 @@ class VisionTab:
             return tr("找到 %d 個物體") % len(self.found)
         self.p.work(tr("找物體中"), go, done)
 
+    def ask_color(self):
+        """選要夾什麼顏色的選單。"""
+        self.p.idle()
+        m = tk.Menu(self.box, tearoff=0, bg=KEY, fg="white", activebackground=ON, font=(F, 12))
+        for n in (None,) + self.load().COLORS:
+            m.add_command(label=n or tr("都可以 (夾最大的)"), command=lambda n=n: self.p.try_(lambda: self.pick_color(n)))
+        m.tk_popup(self.color.winfo_rootx(), self.color.winfo_rooty() + self.color.winfo_height())
+
+    def choose_color(self, n):
+        self.want = n
+        self.color.configure(text=tr("顏色：%s") % (n or tr("都可以")), bg=ON if n else KEY)
+
+    def pick_color(self, n):
+        """換顏色。已經找過的話，馬上改選那個顏色的物體，不用重拍。"""
+        self.p.idle()
+        self.unfollow()
+        self.choose_color(n)
+        if self.found:
+            self.sel, self.good = self.wanted(), None
+            self.plan()
+            self.list()
+
+    def wanted(self):
+        """找到的物體裡，選好的顏色中最大的那個。沒有就是 None，不會改夾別的顏色。"""
+        return next((t for t in self.found if self.want in (None, t.color)), None)
+
+    def missing(self):
+        """為什麼現在沒有選到物體。"""
+        return tr("沒有看到%s色的物體。換顏色，或點左邊畫面自己選") % self.want if self.found and self.want else tr("請先按「找物體」")
+
     def list(self):
         if not self.found:
             self.tell(tr("沒有找到完整的物體。只露出一部分的不算。先拿走物體按「拍空桌面」會比較準"), AMBER)
             return
         say = lambda t: "X %.0f  Y %.0f  %.0f x %.0f mm  %.0f°" % (t.x * 1000, t.y * 1000, *t.size, t.angle)
-        t = "\n".join("%s %d　%s　%s" % ("▶" if v is self.sel else "　", i + 1, v.color, say(v)) for i, v in enumerate(self.found[:3]))
+        show = sorted(enumerate(self.found), key=lambda k: (k[1] is not self.sel, k[0]))[:3]        # 選到的一定要列出來
+        t = "\n".join("%s %d　%s　%s" % ("▶" if v is self.sel else "　", i + 1, v.color, say(v)) for i, v in sorted(show, key=lambda k: k[0]))
         if self.good:
             d = self.gap()
             t += tr("\n手臂鏡頭確認：%s　(和外面鏡頭差 %.1f mm)") % (say(self.good), d)
             if d > FAR:
                 t += tr("\n差太多了。物體可能被移動過，或要重新算座標")
-        else:
+        elif self.sel:
             t += tr("\n要夾別的就點左邊畫面，再按「手臂鏡頭確認」")
         if self.ways:
             g = self.ways[self.pick]
@@ -450,7 +484,9 @@ class VisionTab:
                 t += tr("\n路徑已算好：%d 個動作，大約 %.0f 秒，「3D 軌跡」的藍線就是。按「去夾」執行") % (len(self.steps), self.secs)
         if self.why:
             t += tr("\n不能夾：%s") % self.why
-        self.tell(t, AMBER if self.good and self.gap() > FAR else TXT)
+        if not self.sel:
+            t += "\n" + self.missing()
+        self.tell(t, AMBER if not self.sel or self.good and self.gap() > FAR else TXT)
 
     def gap(self):
         return ((self.good.x - self.sel.x) ** 2 + (self.good.y - self.sel.y) ** 2) ** .5 * 1000
@@ -473,7 +509,7 @@ class VisionTab:
         """手臂鏡頭移到物體前面再量一次。只看到一部分時會往那邊移，再拍一次。"""
         self.need_cal("hand")
         if not self.sel:
-            raise RuntimeError(tr("請先按「找物體」"))
+            raise RuntimeError(self.missing())
         self.still()
         H, s, p = self.H, self.sel, self.p
         import numpy as np
@@ -570,7 +606,7 @@ class VisionTab:
     def way(self):
         """現在選的夾法。"""
         if not self.sel:
-            raise RuntimeError(tr("請先按「找物體」"))
+            raise RuntimeError(self.missing())
         self.still()
         if not self.ways and not self.why:
             self.plan()
@@ -624,14 +660,18 @@ class VisionTab:
     def pickup(self):
         """照自動產生的路徑去夾：過去、直直伸過去、夾緊、直直退回來。"""
         self.need_cal()
-        self.path_now()
+        if self.p.r.grip:                       # 路徑一開始會打開夾爪，夾著的東西會掉下來
+            raise RuntimeError(tr("夾爪還夾著東西。先移到要放的地方，按「FALSE 打開」，再夾下一個"))
+        g = self.path_now()
         p, text = self.p, self.program()
         if not self.ready_to_move(tr("手臂會自己走過去夾起來，再退回物體前面，大約 %.0f 秒。\n鏡頭畫面以外的東西程式看不到，請先看路上有沒有東西擋住") % self.secs + self.unsure()):
             return
 
         def done():
+            if self.room:
+                self.room.take(g.x, g.y)
             self.found, self.sel, self.good, self.ways, self.way_there = [], None, None, [], []         # 物體已經不在原位
-            self.later.append(lambda: self.tell(tr("夾好了，停在物體原本位置的前面。要夾下一個就再按「找物體」")))
+            self.later.append(lambda: self.tell(tr("夾好了，停在物體原本位置的前面。先移到要放的地方，按「FALSE 打開」，再夾下一個")))
             return tr("路徑完成")
         p.view.trail.clear()
         p.work(tr("去夾物體"), lambda: P.run(p.r, text, p.halt), done)
@@ -663,7 +703,7 @@ class VisionTab:
             return
         self.need_cal("out")
         if not self.sel:
-            raise RuntimeError(tr("請先按「找物體」"))
+            raise RuntimeError(self.missing())
         if self.room:
             self.room.show = "cubes"
         self.good, self.ways = None, []

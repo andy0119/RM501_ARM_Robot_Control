@@ -353,9 +353,12 @@ else:
     ok("  手臂角度有 0.1 度誤差", gap(rough["hand"], room.true["hand"]) < 5 and gap(rough["board"], room.B()) < 5, rough["error_mm"])
     room.show = "none"; empty = room.view("out", q); room.show = "cubes"; want = room.cubes[0]
     t = HE.things(room.view("out", q), HE.camera(cal, "out", q), room.cams["out"], cal, .024, empty)
-    ok("外面鏡頭找到方塊 (被切到的不算)", len(t) == 1 and max(abs(t[0].x - want[0]), abs(t[0].y - want[1])) < .001 and abs(t[0].size[0] - 24) < 1, [(v.x, v.y, v.size) for v in t])
+    ok("外面鏡頭找到方塊 (被切到的不算)", sorted(v.color for v in t) == ["紅", "綠"], [(v.color, v.x, v.y) for v in t]); t = [v for v in t if v.color == "紅"]
+    ok("  紅色方塊的位置", len(t) == 1 and max(abs(t[0].x - want[0]), abs(t[0].y - want[1])) < .001 and abs(t[0].size[0] - 24) < 1, t and (t[0].x, t[0].y, t[0].size))
+    room.take(t[0].x, t[0].y); left = HE.things(room.view("out", q), HE.camera(cal, "out", q), room.cams["out"], cal, .024, empty); room.fill(); ok("  夾走後剩綠色", [v.color for v in left] == ["綠"])
     a = HE.look(np.array(cal["hand"]), t[0].x, t[0].y, t[0].z - .012, C.HOME_POSE)
     g = HE.things(room.view("hand", a), HE.camera(cal, "hand", a), room.cams["hand"], cal, .024)
+    g = [v for v in g if v.color == "紅"]
     ok("手臂鏡頭斜著看也量得準", g and max(abs(g[0].x - want[0]), abs(g[0].y - want[1])) < .001 and abs(g[0].angle - want[2]) < 1, g and (g[0].x, g[0].y, g[0].angle))
     from rm501 import grasp as GR
     def block(x, y, w, d, turn, h=.024):

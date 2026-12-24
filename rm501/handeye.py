@@ -233,6 +233,9 @@ class Thing:
 WIDE = 340                      # 找物體時先把畫面縮到大約這麼寬。比過 6 種做法：快 10 倍以上，位置最多差 0.03 mm
 
 
+COLORS = tuple(tr(n) for n in ("紅", "橘", "黃", "綠", "藍", "紫", "粉紅", "黑", "灰", "白"))
+
+
 def color_name(lab):
     """LAB 平均值 -> 顏色的名稱，讓人在清單裡分得出是哪一個。"""
     L, a, b = float(lab[0]) / 2.55, float(lab[1]) - 128, float(lab[2]) - 128
@@ -297,7 +300,7 @@ class Tracker:
         """和預測的位置差多少 (m)。大小、方向不像也算進去，兩個東西靠近時才不會認錯。"""
         x, y = self.at(now)
         turn = abs((t.angle - self.thing.angle + 45) % 90 - 45)
-        return np.hypot(t.x - x, t.y - y) + .1 * .01 * turn / 10 + abs(t.size[0] - self.thing.size[0]) / 5000 + abs(t.size[1] - self.thing.size[1]) / 5000
+        return np.hypot(t.x - x, t.y - y) + .1 * .01 * turn / 10 + abs(t.size[0] - self.thing.size[0]) / 5000 + abs(t.size[1] - self.thing.size[1]) / 5000 + (.008 if t.color != self.thing.color else 0)
 
     def feed(self, found, now):
         """給新的一張找到的物體。回傳同一個物體，沒看到回傳 None。"""
@@ -400,11 +403,12 @@ def poses(X, B, size, q0, n=14):
 class Room:
     """模擬的桌面：校正板、方塊，以及故意和 config.py 差一點的相機位置，練習時看得出來有沒有算對。"""
 
-    def __init__(self, board=(.45, .005, 4.0), cubes=((.478, .022, 25.0), (.452, -.034, -10.0)), seed=3):
+    def __init__(self, board=(.45, .005, 4.0), cubes=((.484, .047, 25.0), (.450, -.010, -10.0), (.507, -.034, 0.0)), seed=3):
         r = np.random.default_rng(seed)
         off = lambda mm, deg: mat(np.radians(r.uniform(-deg, deg, 3)), r.uniform(-mm, mm, 3) / 1000)
         self.true = {"hand": nominal("hand") @ off(6, 2), "out": nominal("out") @ off(8, 1)}
-        self.board, self.cubes, self.show, self.rng = board, list(cubes), "board", r
+        self.board, self.full, self.show, self.rng = board, tuple(cubes), "board", r
+        self.fill()
         self.cams, self.lock = {}, threading.Lock()
         for k in ("hand", "out"):
             c = C.CAMERAS[k]
@@ -414,6 +418,16 @@ class Room:
         fw, fh, self.mm, _ = Q.SIZES[self.name]
         self.size, self.px = (fw * self.mm / 1000, fh * self.mm / 1000), 40
         self.tex = cv2.copyMakeBorder(Q.BOARDS[self.name].generateImage((fw * self.px, fh * self.px)), 40, 40, 40, 40, cv2.BORDER_CONSTANT, value=235)
+
+    def fill(self):
+        """把方塊放回原位。"""
+        self.cubes = list(self.full)
+
+    def take(self, x, y):
+        """夾走 (x, y) 旁邊的方塊。"""
+        for i, c in enumerate(self.cubes):
+            if c and np.hypot(c[0] - x, c[1] - y) < .01:
+                self.cubes[i] = None
 
     def B(self):
         """T[底座<-板子]：印刷面朝上，X 往手臂的右邊，Y 朝手臂。"""
@@ -437,7 +451,10 @@ class Room:
                 a[on] = cv2.warpPerspective(t, M, (w, h))[on][:, None]
         elif self.show == "cubes":
             s = camview.CUBE / 2
-            for i, (x, y, t) in enumerate(self.cubes):
+            for i, cube in enumerate(self.cubes):
+                if cube is None:                # 已經夾走了
+                    continue
+                x, y, t = cube
                 V = np.array([[sx * s, sy * s, z] for z in (0, 2 * s) for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1))]) @ mat((0, 0, radians(t)), (0, 0, 0))[:3, :3].T + (x, y, 0)
                 p = V @ T[:3, :3].T + T[:3, 3]
                 if p[:, 2].min() < .02:
